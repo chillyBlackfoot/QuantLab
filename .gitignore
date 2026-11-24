@@ -221,3 +221,26 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# PyCharm
+.idea/
+
+# Virtual Environment
+.venv/
+
+# Python Cache
+__pycache__/
+*.pyc
+
+# Environment Variables and API Keys
+.env
+
+# Local Databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Local Data and Model Files
+data/raw/
+data/processed/
+models/trained/
