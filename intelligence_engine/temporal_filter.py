@@ -2,6 +2,7 @@
 import re
 
 from datetime import datetime, timezone
+from intelligence_engine.date_parser import extract_date_references
 
 
 def classify_time(article, as_of=None, recent_days=7):
@@ -74,6 +75,20 @@ def classify_time(article, as_of=None, recent_days=7):
         year for year in years
         if year > as_of.year
     ]
+    date_references = extract_date_references(
+        text,
+        raw_date if date_source == "published" else None
+    )
+
+    future_dates = [
+        reference
+        for reference in date_references
+        if reference["end"] > as_of.date().isoformat()
+    ]
+
+    has_future_reference = bool(
+        future_years or future_dates
+    )
 
     if publication_status == "not_yet_published":
         temporal_context = "not_available"
@@ -81,10 +96,12 @@ def classify_time(article, as_of=None, recent_days=7):
     elif publication_status == "unknown_date":
         temporal_context = "unknown"
 
-    elif publication_status == "recent" and future_years:
+
+    elif publication_status == "recent" and has_future_reference:
         temporal_context = "future_outlook"
 
-    elif publication_status == "historical" and future_years:
+
+    elif publication_status == "historical" and has_future_reference:
         temporal_context = "historical_future_outlook"
 
     elif publication_status == "recent":
@@ -94,7 +111,7 @@ def classify_time(article, as_of=None, recent_days=7):
         temporal_context = "historical_context"
 
     verification_status = (
-        "unverified" if future_years
+        "unverified" if has_future_reference
         else "not_applicable"
     )
 
@@ -111,6 +128,9 @@ def classify_time(article, as_of=None, recent_days=7):
         "mentioned_years": years,
         "past_years": past_years,
         "future_years": future_years,
+        "date_references": date_references,
+        "future_dates": future_dates,
+        "has_future_reference": has_future_reference,
         "temporal_context": temporal_context,
         "verification_status": verification_status
     }

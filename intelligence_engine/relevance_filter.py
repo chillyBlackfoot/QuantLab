@@ -31,7 +31,32 @@ MACRO_KEYWORDS = [
     "GDP",
     "unemployment",
     "financial stability",
-    "tariffs"
+    "tariffs",
+    "Industrieproduktion",
+    "Industrieaufträge",
+    "Auftragseingänge",
+    "Auftragseingang",
+    "Industriekonjunktur",
+    "Produktionsindex",
+    "Einkaufsmanagerindex",
+    "Geschäftsklimaindex",
+    "Verbrauchervertrauen",
+    "Konsumklima",
+    "Einzelhandelsumsatz",
+    "industrial production",
+    "factory orders",
+    "manufacturing",
+    "consumer confidence",
+    "retail sales",
+    "Ölpreise",
+    "Ölpreis",
+    "Gaspreise",
+    "Energiepreise",
+    "Rohstoffpreise",
+    "Wechselkurse",
+    "oil prices",
+    "energy prices",
+    "exchange rates",
 ]
 
 HIGH_IMPACT_MACRO_KEYWORDS = [
@@ -175,6 +200,34 @@ def find_keywords(text, keywords):
 
         if re.search(pattern, text, re.IGNORECASE):
             matches.append(keyword)
+
+    return matches
+def find_company_keywords(text, keywords):
+
+    exclusions = {
+        "fresenius": r"\bFresenius\s+Medical\s+Care\b",
+        "siemens": r"\bSiemens\s+(?:Energy|Healthineers)\b"
+    }
+
+    matches = []
+
+    for keyword in keywords:
+
+        search_text = text
+
+        pattern = exclusions.get(keyword.lower())
+
+        if pattern:
+            search_text = re.sub(
+                pattern,
+                " ",
+                search_text,
+                flags=re.IGNORECASE
+            )
+
+        matches.extend(
+            find_keywords(search_text, [keyword])
+        )
 
     return matches
 
