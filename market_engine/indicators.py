@@ -217,7 +217,7 @@ def relative_momentum(
     return stock - benchmark
 
 
-# DRAWDOWN
+# DRAWDOWN - not actively used yet!
 # Percentage distance from the highest recent price.
 def drawdown(
         bars: list[MarketBar],

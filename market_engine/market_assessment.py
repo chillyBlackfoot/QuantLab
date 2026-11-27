@@ -37,14 +37,16 @@ def signed_score(value: float, scale: float) -> float:
 def assess_market(
         bars: list[MarketBar],
         benchmark_bars: list[MarketBar],
-        latest_bar_complete: bool = False
+        latest_bar_complete: bool = False,
+        volume_ratio_override: float | None = None
 ) -> dict:
 
     # Reuse existing anomaly detection.
     assessment = detect_anomaly(
         bars,
         benchmark_bars,
-        latest_bar_complete
+        latest_bar_complete,
+        volume_ratio_override=volume_ratio_override
     )
 
     # Calculate additional market indicators.
