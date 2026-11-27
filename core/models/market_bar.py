@@ -13,4 +13,4 @@ class MarketBar:
     low: float
     close: float
 
-    volume: int
+    volume: int | None
