@@ -38,7 +38,11 @@ from ml_engine.targets import (
     CLASSIFICATION_TARGETS,
     ALL_TARGETS,
 )
-
+from ml_engine.features import (
+    NEWS_FEATURES_V2,
+    V2_NEWS_LOOKBACK_HOURS,
+    news_features_v2
+)
 
 SEED = 42
 
@@ -90,6 +94,18 @@ def make_preprocessor(variant):
     ).named_steps["features"]
 
     if variant in ("news", "combined"):
+
+        processor.transformers = [
+            (
+                name,
+                transformer,
+                NEWS_FEATURES_V2
+                if name == "news_numeric"
+                else columns
+            )
+            for name, transformer, columns
+            in processor.transformers
+        ]
 
         processor.set_params(
             news_text__max_features=2000
@@ -391,7 +407,10 @@ def prepare_data(prices, articles, test_start):
     events = attach_news(
         market,
         articles,
-        event_only=True
+        event_only=True,
+        lookback_hours=V2_NEWS_LOOKBACK_HOURS,
+        feature_builder=news_features_v2,
+        event_count_column="article_count_90d"
     )
 
     events["news_text"] = (
@@ -534,6 +553,23 @@ def train_group(
     metrics = []
 
     for target in ALL_TARGETS:
+        base_rate = (
+            float(train[target].mean())
+            if is_classification(target)
+            else None
+        )
+
+        if base_rate is not None:
+
+            column = PREDICTION_COLUMNS[target]
+
+            forecasts[
+                f"{column}_base_rate"
+            ] = base_rate
+
+            bundle.setdefault(
+                "event_base_rates", {}
+            )[target] = base_rate
 
         candidates = {}
 

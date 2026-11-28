@@ -23,6 +23,32 @@ NEWS_FEATURES = ['article_count', 'article_count_24h', 'source_count'] + [
     f'{key}_mean' for key in ALL_NEWS_SCORES
 ] + [f'{key}_count' for key in ALL_NEWS_SCORES]
 
+V2_NEWS_LOOKBACK_HOURS = 90 * 24
+
+NEWS_WINDOWS = (7, 30, 90)
+
+TEMPORAL_NEWS_FEATURES = [
+    "article_count_72h",
+    "effective_article_count",
+    "positive_news_pressure",
+    "negative_news_pressure",
+    "newest_article_age_days",
+]
+
+for days in NEWS_WINDOWS:
+    TEMPORAL_NEWS_FEATURES.append(
+        f"article_count_{days}d"
+    )
+
+    for key in NEWS_SCORES:
+        TEMPORAL_NEWS_FEATURES.extend([
+            f"{key}_weighted_{days}d",
+            f"{key}_decayed_{days}d",
+        ])
+
+NEWS_FEATURES_V2 = (
+    NEWS_FEATURES + TEMPORAL_NEWS_FEATURES
+)
 
 def timestamp(value):
     stamp = pd.Timestamp(value)
@@ -107,3 +133,176 @@ def news_features(articles, ticker, cutoff):
 
 def feature_row(market, articles, cutoff):
     return {**market_features(market, cutoff), **news_features(articles, market['ticker'], cutoff)}
+
+from intelligence_engine.priority_score import (
+    calculate_temporal_score
+)
+
+def article_age_weight(article, cutoff):
+    age_days = (
+        timestamp(cutoff)
+        - timestamp(article["published_at"])
+    ).total_seconds() / 86400
+
+    return calculate_temporal_score({
+        "age_days": age_days
+    }) / 100
+
+
+
+def news_features_v2(articles, ticker, cutoff):
+
+    cutoff = timestamp(cutoff)
+
+    start = cutoff - timedelta(
+        hours=V2_NEWS_LOOKBACK_HOURS
+    )
+
+    selected = {}
+
+    # Select only historically available article versions.
+    for article in articles:
+
+        if article["ticker"] != ticker:
+            continue
+
+        published = timestamp(article["published_at"])
+        available = timestamp(article["available_at"])
+
+        if available < published:
+            raise ValueError(
+                "Article available before publication"
+            )
+
+        if not start < published <= cutoff:
+            continue
+
+        if available > cutoff:
+            continue
+
+        key = article["article_id"]
+
+        if key not in selected or available > selected[key][0]:
+
+            selected[key] = (available, article)
+
+    rows = [
+        value[1]
+        for value in selected.values()
+    ]
+
+    # Preserve existing short-term news features.
+    result = news_features(rows, ticker, cutoff)
+
+    result["article_count_72h"] = result["article_count"]
+
+    weights = [
+        article_age_weight(article, cutoff)
+        for article in rows
+    ]
+
+    result["effective_article_count"] = float(
+        sum(weights)
+    )
+
+    result["newest_article_age_days"] = min(
+        (
+            (cutoff - timestamp(a["published_at"]))
+            .total_seconds() / 86400
+            for a in rows
+        ),
+        default=np.nan
+    )
+
+    result["positive_news_pressure"] = 0.0
+    result["negative_news_pressure"] = 0.0
+
+    for days in NEWS_WINDOWS:
+
+        window_start = cutoff - timedelta(days=days)
+
+        window_rows = [
+            (article, weight)
+            for article, weight in zip(rows, weights)
+            if timestamp(article["published_at"]) > window_start
+        ]
+
+        result[f"article_count_{days}d"] = len(window_rows)
+
+        for key in NEWS_SCORES:
+
+            values = []
+            valid_weights = []
+
+            for article, weight in window_rows:
+
+                score_time = article.get(
+                    "enrichment_scores_available_at",
+                    article.get("scores_available_at")
+                )
+
+                if not score_time:
+                    continue
+
+                scored_at = timestamp(score_time)
+
+                if not (
+                    timestamp(article["available_at"])
+                    <= scored_at <= cutoff
+                ):
+                    continue
+
+                value = number(article.get(key))
+
+                lower = 0 if key == "risk_score" else -100
+
+                if not isfinite(value):
+                    continue
+
+                if not lower <= value <= 100:
+                    continue
+
+                values.append(value)
+                valid_weights.append(weight)
+
+                # Calculate cumulative directional news pressure.
+                # Only once, using the complete 90-day window.
+                if days == 90 and key == "sentiment_score":
+
+                    contribution = value / 100 * weight
+
+                    result["positive_news_pressure"] += max(
+                        contribution, 0
+                    )
+
+                    result["negative_news_pressure"] += max(
+                        -contribution, 0
+                    )
+
+            if values and sum(valid_weights) > 0:
+
+                weighted_sum = sum(
+                    value * weight
+                    for value, weight in zip(
+                        values, valid_weights
+                    )
+                )
+
+                weighted_mean = (
+                    weighted_sum / sum(valid_weights)
+                )
+
+                decayed_mean = (
+                    weighted_sum / len(values)
+                )
+
+            else:
+
+                weighted_mean = np.nan
+                decayed_mean = np.nan
+
+            result[f"{key}_weighted_{days}d"] = weighted_mean
+
+            result[f"{key}_decayed_{days}d"] = decayed_mean
+
+    return result

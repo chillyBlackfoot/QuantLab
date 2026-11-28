@@ -13,7 +13,16 @@ from ml_engine.targets import build_targets, HORIZONS
 from ml_engine.train import train_models, chronological_split, VARIANTS, TARGETS
 
 
-def attach_news(frame, articles, coverage=None, *, event_only=False):
+def attach_news(
+    frame,
+    articles,
+    coverage=None,
+    *,
+    event_only=False,
+    lookback_hours=NEWS_LOOKBACK_HOURS,
+    feature_builder=news_features,
+    event_count_column="article_count"
+):
     # Event-only samples never interpret missing archive coverage as no news.
     if coverage is None and not event_only:
         raise ValueError('Verified coverage required')
@@ -38,19 +47,24 @@ def attach_news(frame, articles, coverage=None, *, event_only=False):
     rows = []
     for row in frame.to_dict('records'):
         end = timestamp(row['as_of'])
-        start = end - timedelta(hours=NEWS_LOOKBACK_HOURS)
+        start = end - timedelta(hours=lookback_hours)
         if not event_only and not any(a <= start and b >= end for a, b in intervals.get(row['ticker'], [])):
             continue
         times, records = index.get(row['ticker'], ([], []))
         selected = records[bisect_right(times, start):bisect_right(times, end)]
-        features = news_features(selected, row['ticker'], end)
-        if event_only and not features['article_count']:
+        features = feature_builder(
+            selected,
+            row["ticker"],
+            end
+        )
+
+        if event_only and not features[event_count_column]:
             continue
         rows.append({**row, **features})
     if not rows:
         raise ValueError('No eligible observed news windows' if event_only else 'No verified news coverage overlapping market features')
     result = pd.DataFrame(rows)
-    if not result.article_count.any():
+    if not result[event_count_column].any():
         raise ValueError('No available news in verified windows')
     return result
 

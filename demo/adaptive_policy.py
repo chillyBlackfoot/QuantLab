@@ -1,0 +1,87 @@
+"""Research-only position management. All observations are completed daily closes."""
+from dataclasses import dataclass
+from math import isfinite
+from configs import profit_protection as cfg
+from core.profit_protection import review_profit
+from demo.backtest_exit_policy import entry_plan
+
+POLICIES = ('trailing', 'risk', 'renewal', 'adaptive')
+
+@dataclass
+class PositionReview:
+    entry_price: float
+    entry_index: int
+    plan: dict
+    peak: float | None = None
+    stop: float | None = None
+    streak: int = 0
+    last_review: int | None = None
+    renewals: int = 0
+    target_hit: bool = False
+    pending_exit: str | None = None
+    exit_order: dict | None = None
+
+
+def make_plan(decision, close, index):
+    plan = entry_plan(decision, close, index)
+    # Directional (non-event) entries have no explicit event horizon.
+    return plan or {'horizon':20, 'expires_index':index+20,
+                    'target_close':None, 'target_hit':False}
+
+
+def positive_thesis(decision):
+    """A BUY proposal may be returned as HOLD because the position already exists."""
+    if not decision or decision.get('decision_source') in (None, 'conflict'):
+        return False
+    primary = decision.get('primary_sources') or []
+    signals = decision.get('signals', {})
+    if not primary or any(signals.get(s, {}).get('signal') != 'BUY' for s in primary):
+        return False
+    if any(s.get('risk_flags') or s.get('event_conflict') for s in signals.values()):
+        return False
+    return decision.get('action') in ('HOLD','BUY')
+
+
+def review_position(state, close, index, decision, policy, *, hard_stop_pct=25., grace_sessions=5, min_hold=5):
+    """Return exit reason or None; state changes persist until the order executes.
+
+    A confirmed exit is not canceled by a missing opening price.
+    No old news is converted into a fresh adverse report.
+    """
+    if policy not in POLICIES or not 0 < hard_stop_pct < 100 or grace_sessions < 0 or min_hold < 0:
+        raise ValueError('Invalid policy parameters')
+    if state.pending_exit:
+        return state.pending_exit
+    if decision and decision.get('action') == 'SELL':
+        return 'ml_sell'
+    if close is None:
+        return None
+    if not isfinite(close) or close <= 0:
+        raise ValueError('Invalid close')
+    target = state.plan.get('target_close')
+    if target is not None and close >= target:
+        state.target_hit = True
+    # A hard close-based loss cap overrides any positive thesis and minimum hold.
+    if policy in ('risk','adaptive') and close <= state.entry_price * (1-hard_stop_pct/100) + 1e-10:
+        return 'hard_loss_limit'
+    if policy in ('trailing','adaptive'):
+        # Reuse existing 10% activation / 8% distance / two closes. An event
+        # target can arm earlier, but only when the position is actually in profit.
+        # The seeded stop is intentionally not a guaranteed breakeven price.
+        if state.target_hit and close > state.entry_price and state.stop is None:
+            state.stop = max(close, state.peak or state.entry_price) * (1-cfg.TRAIL_DISTANCE_PCT/100)
+        result = review_profit(state.entry_price, close, peak=state.peak,
+                               stop=state.stop, streak=state.streak,
+                               consecutive=state.last_review == index-1)
+        state.peak, state.stop, state.streak = result['peak'], result['stop'], result['streak']
+        state.last_review = index
+        if result['triggered'] and index-state.entry_index+1 >= min_hold:
+            return 'confirmed_trailing_stop'
+    if policy in ('renewal','adaptive') and index >= state.plan['expires_index']:
+        if positive_thesis(decision):
+            state.plan = make_plan(decision, close, index)
+            state.renewals += 1
+            # Existing stop is never reset or loosened on renewal.
+        elif index >= state.plan['expires_index'] + grace_sessions:
+            return 'thesis_expired_without_renewal'
+    return None
