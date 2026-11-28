@@ -1,8 +1,12 @@
 from datetime import datetime, timezone, timedelta
 from statistics import mean
-
+from configs.news_profiles import SOURCE_PROVIDERS
+from configs.news_scoring import HIGH_IMPACT_THRESHOLD
 from configs.market import WATCHLIST
-
+from configs.news_temporal import (
+    ARTICLE_WINDOW_24H,
+    ARTICLE_WINDOW_72H
+)
 
 def get_article_date(article):
 
@@ -38,17 +42,7 @@ def count_sources(articles):
 
     providers = set()
 
-    known_providers = [
-        "Presseportal",
-        "wallstreetONLINE",
-        "FinanzNachrichten",
-        "Handelsblatt",
-        "Tagesschau",
-        "Börse Frankfurt",
-        "Bundesbank",
-        "Destatis",
-        "ECB"
-    ]
+    known_providers = SOURCE_PROVIDERS
 
     for article in articles:
 
@@ -103,10 +97,10 @@ def aggregate_company_news(articles, as_of=None, tickers=None):
 
             company_articles.append(article)
 
-            if article_date >= as_of - timedelta(hours=72):
+            if article_date >= as_of - timedelta(hours=ARTICLE_WINDOW_72H):
                 articles_72h.append(article)
 
-            if article_date >= as_of - timedelta(hours=24):
+            if article_date >= as_of - timedelta(hours=ARTICLE_WINDOW_24H):
                 articles_24h.append(article)
 
         total_priority = sum(
@@ -137,12 +131,12 @@ def aggregate_company_news(articles, as_of=None, tickers=None):
             "source_count_24h": count_sources(articles_24h),
 
             "high_impact_count_72h": sum(
-                article["economic_score"] >= 80
+                article["economic_score"] >= HIGH_IMPACT_THRESHOLD
                 for article in articles_72h
             ),
 
             "high_impact_count_24h": sum(
-                article["economic_score"] >= 80
+                article["economic_score"] >= HIGH_IMPACT_THRESHOLD
                 for article in articles_24h
             ),
 
@@ -174,7 +168,7 @@ def aggregate_company_news(articles, as_of=None, tickers=None):
             ),
 
             "high_impact_count": sum(
-                article["economic_score"] >= 80
+                article["economic_score"] >= HIGH_IMPACT_THRESHOLD
                 for article in company_articles
             ),
 

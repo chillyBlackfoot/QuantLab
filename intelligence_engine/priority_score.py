@@ -1,30 +1,28 @@
+from configs.news_scoring import PRIORITY_WEIGHTS
+from configs.news_temporal import (
+    TEMPORAL_AGE_SCORES,
+    OLD_ARTICLE_SCORE,
+    UNKNOWN_DATE_SCORE,
+    FUTURE_OUTLOOK_MIN_SCORE
+)
+
 def calculate_temporal_score(article):
 
     age = article.get("age_days")
 
     if age is None or age < 0:
-        return 0
+        return UNKNOWN_DATE_SCORE
 
-    if age <= 1:
-        score = 100
+    score = OLD_ARTICLE_SCORE
 
-    elif age <= 3:
-        score = 85
+    for max_age, age_score in TEMPORAL_AGE_SCORES:
 
-    elif age <= 7:
-        score = 70
-
-    elif age <= 30:
-        score = 45
-
-    elif age <= 90:
-        score = 20
-
-    else:
-        score = 5
+        if age <= max_age:
+            score = age_score
+            break
 
     if article.get("temporal_context") == "historical_future_outlook":
-        score = max(score, 30)
+        score = max(score, FUTURE_OUTLOOK_MIN_SCORE)
 
     return score
 def calculate_priority_score(article):
@@ -36,10 +34,10 @@ def calculate_priority_score(article):
     temporal = calculate_temporal_score(article)
 
     priority = (
-        0.20 * relevance
-        + 0.40 * economic
-        + 0.10 * source
-        + 0.30 * temporal
+        PRIORITY_WEIGHTS["relevance"] * relevance
+        + PRIORITY_WEIGHTS["economic"] * economic
+        + PRIORITY_WEIGHTS["source"] * source
+        + PRIORITY_WEIGHTS["temporal"] * temporal
     )
 
     if article.get("publication_status") == "not_yet_published":
@@ -50,6 +48,8 @@ def calculate_priority_score(article):
         "temporal_score": temporal,
         "priority_score": round(priority, 2)
     }
+
+
 if __name__ == "__main__":
 
     tests = [

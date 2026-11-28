@@ -1,197 +1,26 @@
 import re
+
 from configs.market import WATCHLIST
 
-DAX_KEYWORDS = [
-    "DAX",
-    "DAX 40",
-    "German stock market",
-    "deutscher Aktienmarkt",
-    "Frankfurter Börse"
-]
+from configs.news_keywords import (
+    DAX_KEYWORDS,
+    MACRO_KEYWORDS,
+    HIGH_IMPACT_MACRO_KEYWORDS,
+    SECTORS,
+    COMPANY_ALIASES,
+    COMPANY_EXCLUSIONS,
+)
 
-MACRO_KEYWORDS = [
-    "Inflation",
-    "Leitzins",
-    "Zinssenkung",
-    "Zinserhöhung",
-    "Geldpolitik",
-    "Konjunktur",
-    "Rezession",
-    "Bruttoinlandsprodukt",
-    "Wirtschaftswachstum",
-    "Arbeitslosigkeit",
-    "Verbraucherpreise",
-    "Handelszölle",
-    "Exporte",
-    "Finanzstabilität",
-    "interest rate",
-    "monetary policy",
-    "economic growth",
-    "recession",
-    "GDP",
-    "unemployment",
-    "financial stability",
-    "tariffs",
-    "Industrieproduktion",
-    "Industrieaufträge",
-    "Auftragseingänge",
-    "Auftragseingang",
-    "Industriekonjunktur",
-    "Produktionsindex",
-    "Einkaufsmanagerindex",
-    "Geschäftsklimaindex",
-    "Verbrauchervertrauen",
-    "Konsumklima",
-    "Einzelhandelsumsatz",
-    "industrial production",
-    "factory orders",
-    "manufacturing",
-    "consumer confidence",
-    "retail sales",
-    "Ölpreise",
-    "Ölpreis",
-    "Gaspreise",
-    "Energiepreise",
-    "Rohstoffpreise",
-    "Wechselkurse",
-    "oil prices",
-    "energy prices",
-    "exchange rates",
-]
-
-HIGH_IMPACT_MACRO_KEYWORDS = [
-    "Zinsentscheidung",
-    "Leitzinssenkung",
-    "Leitzinserhöhung",
-    "Zinssenkung",
-    "Zinserhöhung",
-    "Inflationsrate",
-    "Verbraucherpreisindex",
-    "Rezession",
-    "Bruttoinlandsprodukt",
-    "Handelszölle",
-    "Konjunkturprognose",
-    "rate cut",
-    "rate hike",
-    "monetary policy decisions",
-    "inflation rate",
-    "consumer price index",
-    "gross domestic product",
-    "GDP",
-    "recession",
-    "tariffs",
-    "economic forecast"
-]
-
-SECTORS = {
-    "automotive": {
-        "tickers": [
-            "BMW.DE",
-            "MBG.DE",
-            "VOW3.DE",
-            "P911.DE",
-            "PAH3.DE"
-        ],
-        "keywords": [
-            "Autoindustrie",
-            "Automobilindustrie",
-            "Autohersteller",
-            "Autozölle",
-            "Elektromobilität",
-            "automotive industry",
-            "automakers",
-            "car tariffs",
-            "electric vehicles"
-        ]
-    },
-
-    "banking": {
-        "tickers": [
-            "DBK.DE",
-            "CBK.DE"
-        ],
-        "keywords": [
-            "Bankensektor",
-            "Bankenkrise",
-            "Leitzins",
-            "Leitzinsen",
-            "Zinssenkung",
-            "Zinserhöhung",
-            "banking sector",
-            "banking crisis",
-            "interest rate cut",
-            "interest rate hike"
-        ]
-    },
-
-    "technology": {
-        "tickers": [
-            "SAP.DE",
-            "IFX.DE"
-        ],
-        "keywords": [
-            "Halbleiter",
-            "Chipindustrie",
-            "Softwarebranche",
-            "semiconductor",
-            "semiconductors",
-            "software industry"
-        ]
-    },
-
-    "defense": {
-        "tickers": [
-            "RHM.DE",
-            "AIR.DE",
-            "HAG.DE",
-            "MTX.DE"
-        ],
-        "keywords": [
-            "Rüstungsausgaben",
-            "Verteidigungsausgaben",
-            "Rüstungsindustrie",
-            "Verteidigungsbudget",
-            "defense spending",
-            "military spending",
-            "defence spending"
-        ]
-    },
-
-    "energy": {
-        "tickers": [
-            "RWE.DE",
-            "EOAN.DE",
-            "ENR.DE"
-        ],
-        "keywords": [
-            "Energiemarkt",
-            "Energiepreise",
-            "Strompreise",
-            "Gaspreise",
-            "Energieversorgung",
-            "energy prices",
-            "electricity prices",
-            "gas prices"
-        ]
-    }
-}
-
-COMPANY_ALIASES = {
-    "SAP.DE": ["SAP"],
-    "VOW3.DE": ["VW", "Volkswagen"],
-    "MBG.DE": ["Mercedes", "Mercedes-Benz"],
-    "DTE.DE": ["Telekom", "Deutsche Telekom"],
-    "DBK.DE": ["Deutsche Bank"],
-    "SIE.DE": ["Siemens"],
-    "RHM.DE": ["Rheinmetall"],
-    "BMW.DE": ["BMW"],
-    "ALV.DE": ["Allianz"],
-    "IFX.DE": ["Infineon"],
-    "HEN3.DE": ["Henkel"]
-}
-
+from configs.news_scoring import (
+    MIN_RELEVANCE_SCORE,
+    RELEVANCE_SCORES,
+    MACRO_SCORES,
+    HIGH_MACRO_PRIORITY_THRESHOLD
+)
+from configs.news_sources import INSTITUTIONAL_SOURCES
 
 def find_keywords(text, keywords):
+
     matches = []
 
     for keyword in keywords:
@@ -202,12 +31,9 @@ def find_keywords(text, keywords):
             matches.append(keyword)
 
     return matches
-def find_company_keywords(text, keywords):
 
-    exclusions = {
-        "fresenius": r"\bFresenius\s+Medical\s+Care\b",
-        "siemens": r"\bSiemens\s+(?:Energy|Healthineers)\b"
-    }
+
+def find_company_keywords(text, keywords):
 
     matches = []
 
@@ -215,7 +41,7 @@ def find_company_keywords(text, keywords):
 
         search_text = text
 
-        pattern = exclusions.get(keyword.lower())
+        pattern = COMPANY_EXCLUSIONS.get(keyword.lower())
 
         if pattern:
             search_text = re.sub(
@@ -231,8 +57,8 @@ def find_company_keywords(text, keywords):
 
     return matches
 
-
 def detect_sectors(text):
+
     matched_sectors = []
     matched_keywords = []
     affected_tickers = set()
@@ -262,35 +88,38 @@ def detect_sectors(text):
 
 
 def calculate_macro_score(article):
+
     title = article.get("title") or ""
     summary = article.get("summary") or ""
     content = article.get("content") or ""
 
     all_keywords = (
-            MACRO_KEYWORDS
-            + HIGH_IMPACT_MACRO_KEYWORDS
+        MACRO_KEYWORDS
+        + HIGH_IMPACT_MACRO_KEYWORDS
     )
 
     if find_keywords(title, HIGH_IMPACT_MACRO_KEYWORDS):
-        return 85
+        return MACRO_SCORES["high_title"]
 
     if find_keywords(summary, HIGH_IMPACT_MACRO_KEYWORDS):
-        return 75
+        return MACRO_SCORES["high_summary"]
 
     if find_keywords(title, all_keywords):
-        return 70
+        return MACRO_SCORES["normal_title"]
 
     if find_keywords(summary, all_keywords):
-        return 55
+        return MACRO_SCORES["normal_summary"]
 
     if find_keywords(content, all_keywords):
-        return 50
+        return MACRO_SCORES["normal_content"]
 
-    return 0
+    return MACRO_SCORES["irrelevant"]
 
 
 def classify_article(article, companies=None):
+
     if companies is None:
+
         companies = {
             company: COMPANY_ALIASES.get(ticker, [])
             for ticker, company in WATCHLIST.items()
@@ -316,14 +145,12 @@ def classify_article(article, companies=None):
     company_matches = []
     company_keywords = []
 
-    company_matches = []
-    company_keywords = []
-
     for company, aliases in companies.items():
 
-        keywords = [company] + aliases
-
-        matches = find_company_keywords(text, keywords)
+        matches = find_company_keywords(
+            text,
+            [company] + aliases
+        )
 
         if matches:
             company_matches.append(company)
@@ -353,27 +180,27 @@ def classify_article(article, companies=None):
 
     if dax_matches:
         category = "direct"
-        score = 100
+        score = RELEVANCE_SCORES["direct"]
 
     elif company_matches:
         category = "company"
-        score = 90
+        score = RELEVANCE_SCORES["company"]
 
-    elif macro_score > 80:
+    elif macro_score > HIGH_MACRO_PRIORITY_THRESHOLD:
         category = "macro"
         score = macro_score
 
     elif sector_result["sectors"]:
         category = "sector"
-        score = 80
+        score = RELEVANCE_SCORES["sector"]
 
-    elif macro_score > 0:
+    elif macro_score > MACRO_SCORES["irrelevant"]:
         category = "macro"
         score = macro_score
 
     else:
         category = "irrelevant"
-        score = 0
+        score = RELEVANCE_SCORES["irrelevant"]
 
     return {
         **article,
@@ -393,7 +220,12 @@ def classify_article(article, companies=None):
     }
 
 
-def filter_news(articles, companies=None, min_score=70):
+def filter_news(
+    articles,
+    companies=None,
+    min_score=MIN_RELEVANCE_SCORE
+):
+
     relevant_articles = []
 
     for article in articles:
@@ -425,7 +257,8 @@ if __name__ == "__main__":
     print(f"\nMonitoring {len(companies)} companies")
 
     # Institutional sources for automated analysis
-    analysis_sources = ["ECB", "Bundesbank", "Destatis"]
+
+    analysis_sources = INSTITUTIONAL_SOURCES
 
     analysis_news = [
         article for article in news
@@ -439,6 +272,7 @@ if __name__ == "__main__":
     print(f"Relevant articles: {len(relevant_news)}")
 
     for article in relevant_news:
+
         print("\nTitle:", article["title"])
         print("Source:", article["source"])
         print("Category:", article["relevance_category"])
@@ -450,6 +284,7 @@ if __name__ == "__main__":
         print("Direct tickers:", article["direct_tickers"])
         print("Sector tickers:", article["sector_tickers"])
         print("-" * 70)
+
     test_article = {
         "title": "SAP erhöht Gewinnprognose",
         "summary": "Das Unternehmen erwartet steigende Umsätze.",
@@ -458,6 +293,7 @@ if __name__ == "__main__":
 
     print("\nCOMPANY FILTER TEST:")
     print(classify_article(test_article, companies))
+
     sector_test = {
         "title": "USA kündigen neue Autozölle an",
         "summary": "Die Autoindustrie steht unter Druck.",
@@ -488,6 +324,7 @@ if __name__ == "__main__":
     print("\nMACRO SCORE TEST:")
 
     for article in macro_tests:
+
         result = classify_article(article, companies)
 
         print(
