@@ -71,8 +71,8 @@ def aggregate_scores(scores: dict[str, float]) -> dict[str, float]:
 def detect_anomaly(
         bars: list[MarketBar],
         benchmark_bars: list[MarketBar],
-        latest_bar_complete: bool = False
-) -> dict:
+        latest_bar_complete: bool = False,
+        volume_ratio_override: float | None = None) -> dict:
 
     # Minimum data required for daily returns.
     if len(bars) < 2 or len(benchmark_bars) < 2:
@@ -98,11 +98,19 @@ def detect_anomaly(
     # -----------------------------------------
 
     # Current volume compared to historical average.
-    volume = volume_ratio(
-        bars,
-        VOLUME_WINDOW,
-        latest_bar_complete
-    )
+    # Prefer comparable intraday volume when available.
+    if volume_ratio_override is not None:
+
+        volume = volume_ratio_override
+
+    else:
+
+        # Otherwise use the existing daily volume calculation.
+        volume = volume_ratio(
+            bars,
+            VOLUME_WINDOW,
+            latest_bar_complete
+        )
 
     # -----------------------------------------
     # 3. STATISTICAL ANALYSIS

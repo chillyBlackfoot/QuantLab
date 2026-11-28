@@ -78,3 +78,10 @@ MOMENTUM_SCORE_SCALE = 5.0
 RECOVERY_WEIGHT = 0.30
 MOMENTUM_WEIGHT = 0.40
 RELATIVE_MOMENTUM_WEIGHT = 0.30
+
+# Intraday market data
+INTRADAY_VOLUME_WINDOW = 30
+# Minimum number of valid historical comparison days.
+MIN_INTRADAY_VOLUME_DAYS = 20
+# Safety buffer for potentially delayed market data.
+DATA_DELAY_MINUTES = 15

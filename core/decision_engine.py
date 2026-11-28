@@ -37,7 +37,7 @@ def parse_time(value: str) -> datetime:
 def build_report(
         market: MarketAssessment,
         news: NewsAssessment,
-        *,
+        #*,
         as_of: str,
         mode: Mode = "live"
 ) -> InvestmentReport:
@@ -85,20 +85,22 @@ def build_report(
     # -----------------------------------------
 
     # Prevent future information from influencing decisions.
+    # Prevent look-ahead bias.
+    # Only information available at the decision cutoff is allowed.
+    # Forecasts about future events are valid if already published.
+
     try:
-        if any(
-            parse_time(data["as_of"]) > cutoff
-            for data in (market, news)
-        ):
-            report["reasons"].append(
-                "Future data detected."
-            )
-            return report
+        for data in (market, news):
+            data_as_of = parse_time(data["as_of"])
+            if data_as_of > cutoff:
+                report["reasons"].append(
+                    "Information was not available at decision time."
+                )
+                return report
 
     except (ValueError, TypeError, KeyError):
-
         report["reasons"].append(
-            "Missing or invalid timestamps."
+            "Missing or invalid information timestamp."
         )
         return report
 
@@ -136,6 +138,17 @@ def build_report(
         )
 
         return report
+
+    # Central validation: direct callers must not bypass source timestamps.
+    if mode != "mock":
+        from core.news_contract import validate_news
+        try:
+            validate_news(news, market["ticker"], as_of)
+            if mode == "live" and news.get("assessment_method") == "manual_demo_rubric":
+                raise ValueError("Manual replay scores are not live evidence")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            report["reasons"].append("Invalid or unavailable news evidence.")
+            return report
 
     # -----------------------------------------
     # 5. RISK AND EVIDENCE SCORES
