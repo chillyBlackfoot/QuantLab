@@ -32,6 +32,8 @@ SOURCE_PROFILES = {
         "type": "financial_platform"
     }
 }
+SOURCE_PROFILES["FinanzNachrichten"] = SOURCE_PROFILES["wallstreetONLINE"].copy()
+
 def identify_publisher(article):
 
     source = article.get("source") or ""

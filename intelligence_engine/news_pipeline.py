@@ -4,7 +4,8 @@ from collections import Counter
 from intelligence_engine.news_fetcher import fetch_news
 from intelligence_engine.company_news import (
     fetch_company_news,
-    deduplicate_news
+    deduplicate_news,
+    fetch_targeted_news
 )
 from intelligence_engine.relevance_filter import classify_article
 from intelligence_engine.temporal_filter import classify_time
@@ -12,6 +13,11 @@ from intelligence_engine.financial_analyzer import evaluate_economic_relevance
 from intelligence_engine.source_evaluator import evaluate_source
 from intelligence_engine.priority_score import calculate_priority_score
 from intelligence_engine.company_aggregator import aggregate_company_news
+from intelligence_engine.news_database import (
+    save_news_snapshot,
+    load_news_history,
+    create_article_key
+)
 
 def process_articles(articles, as_of=None, recent_days=7):
 
@@ -60,6 +66,23 @@ def select_relevant_articles(articles, min_score=70):
     )
 
     return relevant_articles
+def merge_news(fresh_articles, historical_articles):
+
+    combined = deduplicate_news(
+        fresh_articles + historical_articles
+    )
+
+    unique_articles = {}
+
+    for article in combined:
+
+        key = create_article_key(article)
+
+        if key not in unique_articles:
+            unique_articles[key] = article
+
+    return list(unique_articles.values())
+
 def run_news_pipeline(tickers=None):
 
     print("\nFETCHING GENERAL NEWS")
@@ -70,7 +93,13 @@ def run_news_pipeline(tickers=None):
 
     company_news = fetch_company_news(tickers=tickers)
 
-    all_news = general_news + company_news
+    print("\nFETCHING TARGETED COMPANY NEWS")
+
+    targeted_news = fetch_targeted_news(tickers=tickers)
+
+    print("Targeted articles:", len(targeted_news))
+
+    all_news = general_news + company_news + targeted_news
 
     as_of = datetime.now(timezone.utc)
 
@@ -81,12 +110,31 @@ def run_news_pipeline(tickers=None):
 
     relevant_news = select_relevant_articles(processed_news)
 
-    company_scores = aggregate_company_news(
+    historical_news = load_news_history(
+        as_of=as_of
+    )
+
+    combined_news = merge_news(
         processed_news,
+        historical_news
+    )
+
+    print("\n========== NEWS HISTORY ==========")
+    print("Fresh articles:", len(processed_news))
+    print("Historical articles:", len(historical_news))
+    print("Combined unique articles:", len(combined_news))
+
+    company_scores = aggregate_company_news(
+        combined_news,
         as_of=as_of,
         tickers=tickers
     )
 
+    save_news_snapshot(
+        articles=processed_news,
+        company_scores=company_scores,
+        snapshot_at=as_of
+    )
     return {
         "general_count": len(general_news),
         "company_count": len(company_news),
@@ -96,7 +144,12 @@ def run_news_pipeline(tickers=None):
         "all_articles": processed_news,
         "relevant_articles": relevant_news,
         "company_scores": company_scores,
+        "targeted_count": len(targeted_news),
+        "historical_count": len(historical_news),
+        "combined_count": len(combined_news),
+        "combined_articles": combined_news,
     }
+
 if __name__ == "__main__":
 
     result = run_news_pipeline()
@@ -108,6 +161,7 @@ if __name__ == "__main__":
 
     print("General news:", result["general_count"])
     print("Company news:", result["company_count"])
+    print("Targeted news:", result["targeted_count"])
     print("Total news:", result["total_count"])
     print("Unique news:", result["unique_count"])
     print("Duplicates removed:", result["duplicates_removed"])
@@ -232,3 +286,35 @@ if __name__ == "__main__":
             print("Matched keywords:", article["matched_keywords"])
             print("Age:", article["age_days"])
             print("Priority:", article["priority_score"])
+    print("\n========== COMPANY COVERAGE ==========")
+
+    companies = result["company_scores"]
+
+    total = len(companies)
+
+    covered = sum(
+        c["article_count_total"] > 0
+        for c in companies.values()
+    )
+
+    current_72h = sum(
+        c["article_count_72h"] > 0
+        for c in companies.values()
+    )
+
+    current_24h = sum(
+        c["article_count_24h"] > 0
+        for c in companies.values()
+    )
+
+    print("Monitored companies:", total)
+    print("Companies with news:", covered)
+    print("Companies with news 72h:", current_72h)
+    print("Companies with news 24h:", current_24h)
+
+    print("\nCompanies without news:")
+
+    for ticker, company in companies.items():
+
+        if company["article_count_total"] == 0:
+            print(ticker, company["company"])

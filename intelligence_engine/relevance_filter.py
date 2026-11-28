@@ -316,12 +316,14 @@ def classify_article(article, companies=None):
     company_matches = []
     company_keywords = []
 
+    company_matches = []
+    company_keywords = []
+
     for company, aliases in companies.items():
 
-        matches = find_keywords(
-            text,
-            [company] + aliases
-        )
+        keywords = [company] + aliases
+
+        matches = find_company_keywords(text, keywords)
 
         if matches:
             company_matches.append(company)

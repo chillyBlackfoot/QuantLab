@@ -74,6 +74,25 @@ HIGH_IMPACT_KEYWORDS = [
     "übernimmt",
     "Dividendenkürzung",
     "Kapitalerhöhung",
+    "Gewinnsteigerung",
+    "Gewinnwachstum",
+    "Gewinnrückgang",
+    "Gewinn steigt",
+    "Gewinn sinkt",
+    "Gewinn fällt",
+    "Umsatzziel",
+    "Gewinnziel",
+    "Prognose angehoben",
+    "Prognose gesenkt",
+    "Prognose erneut angehoben",
+    "Prognose erneut gesenkt",
+    "Prognose erhöht",
+    "Prognose gekürzt",
+    "profit growth",
+    "profit decline",
+    "raises guidance",
+    "cuts guidance",
+    "revenue target",
 ]
 
 
@@ -214,6 +233,28 @@ def is_local_announcement(article):
         re.search(pattern, title, re.IGNORECASE)
         for pattern in local_patterns
     )
+def find_financial_patterns(text):
+
+    patterns = {
+        "profit_change":
+            r"\b(?:Gewinn|Verlust|Jahresüberschuss|EBIT|EBITDA)\b"
+            r"(?:[ \t]+[\w-]+){0,8}[ \t]+"
+            r"(?:steigt|sinkt|fällt|wächst|schrumpft|klettert|sackt)\b",
+
+        "revenue_change":
+            r"\bUmsatz\b"
+            r"(?:[ \t]+[\w-]+){0,8}[ \t]+"
+            r"(?:steigt|sinkt|fällt|wächst|schrumpft|klettert)\b"
+    }
+
+    matches = []
+
+    for name, pattern in patterns.items():
+
+        if re.search(pattern, text, re.IGNORECASE):
+            matches.append(name)
+
+    return matches
 def evaluate_economic_relevance(article):
 
     title = article.get("title") or ""
@@ -222,12 +263,14 @@ def evaluate_economic_relevance(article):
 
     text = " ".join([title, summary, content])
 
-    high_title = find_keywords(
-        title, HIGH_IMPACT_KEYWORDS
+    high_title = (
+            find_keywords(title, HIGH_IMPACT_KEYWORDS)
+            + find_financial_patterns(title)
     )
 
-    high_text = find_keywords(
-        text, HIGH_IMPACT_KEYWORDS
+    high_text = (
+            find_keywords(text, HIGH_IMPACT_KEYWORDS)
+            + find_financial_patterns(text)
     )
 
     medium_title = find_keywords(

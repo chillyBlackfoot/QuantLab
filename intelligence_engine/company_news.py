@@ -1,8 +1,8 @@
-
+import re
 from intelligence_engine.news_fetcher import fetch_news
 from intelligence_engine.relevance_filter import classify_article
 from intelligence_engine.temporal_filter import classify_time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from urllib.parse import urlparse
 from configs.market import WATCHLIST
 from urllib.parse import quote
@@ -78,6 +78,89 @@ def build_company_sources(tickers=None):
         sources[f"Presseportal {company}"] = url
 
     return sources
+TARGETED_NEWS_SOURCES = {
+    "MRK.DE": {
+        "Handelsblatt Google News Merck":
+            "https://news.google.com/rss/search?q=Merck+site:handelsblatt.com+when:30d&hl=de&gl=DE&ceid=DE:de"
+    },
+
+    "DTG.DE": {
+        "Handelsblatt Google News Daimler Truck":
+            "https://news.google.com/rss/search?q=%22Daimler+Truck%22+site:handelsblatt.com+when:30d&hl=de&gl=DE&ceid=DE:de"
+    }
+}
+def fetch_targeted_news(tickers=None):
+
+    if tickers is None:
+        tickers = WATCHLIST.keys()
+
+    articles = []
+
+    for ticker in tickers:
+
+        sources = TARGETED_NEWS_SOURCES.get(ticker)
+
+        if not sources:
+            continue
+
+        fetched = fetch_news(
+            max_per_source=50,
+            sources=sources
+        )
+
+        as_of = datetime.now(timezone.utc)
+        cutoff = as_of - timedelta(days=30)
+
+        for article in fetched:
+
+            title = article.get("title") or ""
+
+            # Only Handelsblatt articles
+
+            if not title.endswith(" - Handelsblatt"):
+                continue
+
+            title = title.removesuffix(" - Handelsblatt")
+
+            # Exclude stock overview pages
+
+            if "Kurs & News" in title:
+                continue
+
+            # Check actual publication date
+
+            try:
+                published = datetime.fromisoformat(
+                    article["published_at"].replace("Z", "+00:00")
+                )
+
+                if published.tzinfo is None:
+                    continue
+
+            except (ValueError, TypeError, AttributeError, KeyError):
+                continue
+
+            if not cutoff <= published <= as_of:
+                continue
+
+            # Only use headline and metadata
+
+            article = {
+                **article,
+                "title": title,
+                "summary": "",
+                "content": "",
+                "discovery_source": "Google News"
+            }
+
+            result = classify_article(article)
+
+            if ticker not in result["direct_tickers"]:
+                continue
+
+            articles.append(article)
+
+    return articles
 
 def fetch_company_news(
     max_per_source=30,
@@ -97,26 +180,62 @@ def deduplicate_news(articles):
 
     unique_articles = []
     seen_urls = set()
+    seen_titles = set()
 
     for article in articles:
 
         url = article.get("url") or ""
+        title = article.get("title") or ""
+        source = article.get("source") or ""
+        published = article.get("published_at") or ""
 
-        if not url:
-            unique_articles.append(article)
-            continue
+        # Normalize URL
 
         parsed = urlparse(url)
 
-        normalized_url = (
+        url_key = (
             parsed.netloc.lower()
             + parsed.path.rstrip("/")
         )
 
-        if normalized_url in seen_urls:
+        # Normalize headline
+
+        title = title.removesuffix(" - Handelsblatt")
+
+        normalized_title = re.sub(
+            r"\W+",
+            " ",
+            title.lower()
+        ).strip()
+
+        # Match Handelsblatt articles across RSS feeds
+
+        title_key = None
+
+        if (
+            source.lower().startswith("handelsblatt")
+            and normalized_title
+            and published
+        ):
+            title_key = (
+                "handelsblatt",
+                normalized_title,
+                published[:10]
+            )
+
+        # Check duplicates
+
+        if url_key and url_key in seen_urls:
             continue
 
-        seen_urls.add(normalized_url)
+        if title_key and title_key in seen_titles:
+            continue
+
+        if url_key:
+            seen_urls.add(url_key)
+
+        if title_key:
+            seen_titles.add(title_key)
 
         unique_articles.append(article)
 

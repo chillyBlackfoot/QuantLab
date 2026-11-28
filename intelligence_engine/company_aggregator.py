@@ -34,6 +34,40 @@ def average_score(articles, key):
         mean(article[key] for article in articles),
         2
     )
+def count_sources(articles):
+
+    providers = set()
+
+    known_providers = [
+        "Presseportal",
+        "wallstreetONLINE",
+        "FinanzNachrichten",
+        "Handelsblatt",
+        "Tagesschau",
+        "Börse Frankfurt",
+        "Bundesbank",
+        "Destatis",
+        "ECB"
+    ]
+
+    for article in articles:
+
+        source = (article.get("source") or "").strip()
+
+        if not source:
+            continue
+
+        provider = next(
+            (
+                name for name in known_providers
+                if source.lower().startswith(name.lower())
+            ),
+            source
+        )
+
+        providers.add(provider.lower())
+
+    return len(providers)
 def aggregate_company_news(articles, as_of=None, tickers=None):
 
     as_of = as_of or datetime.now(timezone.utc)
@@ -98,6 +132,22 @@ def aggregate_company_news(articles, as_of=None, tickers=None):
             "article_count_total": len(company_articles),
             "article_count_72h": len(articles_72h),
             "article_count_24h": len(articles_24h),
+
+            "source_count_72h": count_sources(articles_72h),
+            "source_count_24h": count_sources(articles_24h),
+
+            "high_impact_count_72h": sum(
+                article["economic_score"] >= 80
+                for article in articles_72h
+            ),
+
+            "high_impact_count_24h": sum(
+                article["economic_score"] >= 80
+                for article in articles_24h
+            ),
+
+            "has_news_72h": bool(articles_72h),
+            "has_news_24h": bool(articles_24h),
 
             "total_priority_score": round(total_priority, 2),
             "priority_score_72h": round(priority_72h, 2),
