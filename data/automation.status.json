@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "running": true,
-  "pid": 16948,
-  "started_at": "2026-11-28T23:42:51.182257+00:00",
-  "heartbeat_at": "2026-11-28T23:49:32.244012+00:00",
+  "running": false,
+  "pid": 26508,
+  "started_at": "2026-11-28T23:58:26.199664+00:00",
+  "heartbeat_at": "2026-11-28T23:59:07.783890+00:00",
   "jobs": {
     "news": {
       "state": "success",
@@ -26,9 +26,9 @@
     },
     "market": {
       "state": "partial",
-      "last_attempt": "2026-11-28T23:48:22.145834+00:00",
+      "last_attempt": "2026-11-28T23:58:26.199736+00:00",
       "attempt_key": "2026-11-27T16:30:00+00:00",
-      "log": "data\\automation_logs\\market-20261128-234822-6b9f141d65.log",
+      "log": "data\\automation_logs\\market-20261128-235826-580784c994.log",
       "error": null,
       "details": {
         "benchmark_ok": true,
@@ -46,7 +46,7 @@
         "benchmark_price": 25431.349609375,
         "complete": false
       },
-      "finished_at": "2026-11-28T23:49:02.163798+00:00"
+      "finished_at": "2026-11-28T23:58:57.050577+00:00"
     },
     "ai": {
       "state": "success",
