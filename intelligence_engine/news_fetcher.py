@@ -43,13 +43,13 @@ def clean_text(text):
     ).get_text(" ", strip=True)
 
 
-def format_date(entry):
+def format_date(entry, field="published_parsed"):
 
-    published = entry.get("published_parsed")
+    date = entry.get(field)
 
-    if published:
+    if date:
         return datetime(
-            *published[:6],
+            *date[:6],
             tzinfo=timezone.utc
         ).isoformat()
 
@@ -203,11 +203,14 @@ def fetch_article_content(url):
 
 
 
-def fetch_news(max_per_source=20):
+def fetch_news(max_per_source=20, sources=None):
+
+    if sources is None:
+        sources = NEWS_SOURCES
 
     articles = []
 
-    for name, url in NEWS_SOURCES.items():
+    for name, url in sources.items():
 
         try:
             response = requests.get(url, timeout=15)
@@ -220,11 +223,19 @@ def fetch_news(max_per_source=20):
                 continue
 
             for entry in feed.entries[:max_per_source]:
+                if name.startswith("wallstreetONLINE"):
 
+                    path = urlparse(
+                        entry.get("link", "")
+                    ).path
+
+                    if not path.startswith("/nachricht/"):
+                        continue
                 article = {
                     "title": clean_text(entry.get("title", "")),
                     "source": name,
                     "published_at": format_date(entry),
+                    "updated_at": format_date(entry, "updated_parsed"),
                     "url": entry.get("link", ""),
                     "summary": get_summary(entry),
                     "content": ""
