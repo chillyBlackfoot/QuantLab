@@ -96,6 +96,73 @@ def render_strategy_history(mode='market-only', profit_protection=False, ml_shad
         st.write(t.get('entry_summary') or '')
     if ml_shadow:
         import pandas as pd
+
+
+        ai = data.get("ai_decision")
+
+        if ai:
+
+            st.subheader("AI Decision Review")
+
+            a, b, c = st.columns(3)
+
+            a.metric("Signals reviewed", ai["reviewed"])
+            b.metric("ML evaluated", ai["evaluated"])
+            c.metric("Proposed changes", ai["changed"])
+
+            st.caption(
+                "Research only: original trades "
+                "and returns are unchanged."
+            )
+
+            with st.expander("All proposed decision changes"):
+
+                changes = [
+                    {
+                        "ticker": trade["ticker"],
+                        "date": s["date"],
+                        "original": s["action"],
+                        "AI": s["ai_decision"]["action"],
+                        "reason": s["ai_decision"]["reason"]
+                    }
+                    for trade in data["trades"]
+                    for s in trade["signals"]
+                    if s.get("ai_decision", {}).get("changed")
+                ]
+
+                if changes:
+                    st.dataframe(
+                        pd.DataFrame(changes),
+                        use_container_width=True
+                    )
+                else:
+                    st.info("No proposed changes.")
+
+            st.markdown(
+                "**Selected position: AI recommendations**"
+            )
+
+            reviews = [
+                {
+                    "date": s["date"],
+                    "original": s["action"],
+                    "AI": s["ai_decision"]["action"],
+                    "status": s["ai_decision"]["status"],
+                    "reason": s["ai_decision"]["reason"],
+                    "conflicting_horizons":
+                        s["ai_decision"]["conflicting_horizons"]
+                }
+                for s in t["signals"]
+                if "ai_decision" in s
+            ]
+
+            st.dataframe(
+                pd.DataFrame(reviews),
+                use_container_width=True
+            )
+
+
+
         scores = [{'date': s['date'], 'horizon': int(h), **v}
                   for s in t['signals'] for h, v in s.get('ml_shadow', {}).items()]
         st.caption('Out-of-sample ML shadow scores (0–100; not calibrated probabilities). Signals are unchanged.')

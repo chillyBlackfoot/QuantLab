@@ -111,7 +111,8 @@ def pct(price, entry):
     return (price / entry - 1) * 100
 
 
-def replay(prices, *, start=None, end=None, mode='market-only', assessments=(), profit_protection=False):
+def replay(prices, *, start=None, end=None, mode='market-only', assessments=(), profit_protection=False,
+           decision_hook=None, collect_all=False):
     if mode not in ('market-only', 'combined'):
         raise ValueError('Invalid replay mode')
     if mode == 'combined' and not assessments:
@@ -135,9 +136,11 @@ def replay(prices, *, start=None, end=None, mode='market-only', assessments=(), 
     days = [s.date() for s in cal.sessions_in_range(str(bench.index.min()), str(end))]
     bench = bench.reindex(days)
     trades = []
+    company_history = {}
     counters = {'reviewed_sessions': 0, 'news_reviews': 0, 'data_gaps': 0, 'eligible_sessions': 0}
     for ticker, original in groups.items():
         stock = original.reindex(days)
+        all_signals = []
         available_news = news_index.get(ticker, [])
         pos = None
         streak = 0
@@ -214,6 +217,19 @@ def replay(prices, *, start=None, end=None, mode='market-only', assessments=(), 
                     **{k: news.get(k) for k in ('as_of', 'event_type', 'summary', 'risk_score',
                        'economic_impact_score', 'business_outlook_score', 'source_quality_score',
                        'uncertainty_score', 'sources')}}
+            if decision_hook is not None:
+                pnl = pct(float(current.close), pos['entry_price']) if pos else None
+                review = decision_hook(ticker, signal, pnl=pnl, held=held)
+                final_action = review['action']
+                if final_action not in ({'BUY', 'HOLD'} if pos is None else {'HOLD', 'SELL'}):
+                    raise ValueError('AI action incompatible with position state')
+                signal['baseline_action'] = action
+                signal['baseline_reason'] = reason
+                signal['ai_decision'] = review
+                action = final_action
+                signal.update(action=action, reason=review['reason'] if review['changed'] else reason)
+            if collect_all:
+                all_signals.append(signal)
             if action == 'BUY' and pos is None:
                 thesis = report['news'] if report else None
                 pos = {'ticker': ticker, 'state': 'PENDING_BUY', 'buy_signal_date': day.isoformat(),
@@ -234,6 +250,14 @@ def replay(prices, *, start=None, end=None, mode='market-only', assessments=(), 
                     pos.update(state='PENDING_SELL', sell_signal_date=day.isoformat())
         if pos:
             trades.append(pos)
+        if collect_all:
+            chart = original.reindex([d for d in days if start <= d <= end])
+            company_history[ticker] = {
+                'chart': [{'date': d.isoformat(), 'close': float(row.close)
+                           if pd.notna(row.close) and np.isfinite(row.close) else None}
+                          for d, row in chart.iterrows()],
+                'signals': all_signals,
+            }
     # Risk ranking never uses realized or unrealized returns, nor exit dates.
     eligible = [t for t in trades if t['entry_price'] is not None]
     def rank(t):
@@ -258,6 +282,7 @@ def replay(prices, *, start=None, end=None, mode='market-only', assessments=(), 
     return {'mode': mode, 'profit_protection_enabled': profit_protection, 'start': start.isoformat(), 'end': end.isoformat(),
             'ranking': 'entry news risk, VaR, volatility' if mode == 'combined' else 'entry VaR, volatility',
             'coverage': counters, 'trade_count': len(trades),
+            **({'company_history': company_history} if collect_all else {}),
             'top_trades': top, 'trades': [{k:v for k,v in t.items() if k not in ('chart','entry_thesis','entry_index')} for t in trades]}
 
 

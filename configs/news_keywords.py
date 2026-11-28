@@ -212,7 +212,7 @@ HIGH_IMPACT_KEYWORDS = [
     "merger",
     "lawsuit",
     "bankruptcy",
-    "recall"
+    "recall",
     # Monetary policy
     "Leitzinsentscheidung",
     "Zinsentscheidung",
@@ -299,7 +299,7 @@ MEDIUM_IMPACT_KEYWORDS = [
     "expansion",
     "partnership",
     "restructuring",
-    "market share"
+    "market share",
     # Inflation
     "Inflation",
     "Inflationsrate",

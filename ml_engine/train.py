@@ -107,6 +107,8 @@ def predict_movement(bundle, market, articles, cutoff, *, coverage_verified=Fals
     # Same feature extraction as training. No intraday or unverified news inputs.
     if not coverage_verified:
         raise ValueError('News coverage must be verified for the complete lookback')
+    if bundle.get('mode') == 'event-only':
+        raise ValueError('Event-only archive model is research-only; live inference is disabled')
     if bundle.get('mode') == 'market-only':
         raise ValueError('Market-only benchmark is not a combined prediction model')
     if bundle.get('mode') == 'combined':

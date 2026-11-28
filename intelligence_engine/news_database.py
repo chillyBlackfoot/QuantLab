@@ -197,68 +197,6 @@ def save_news_snapshot(
     print("Company snapshots processed:", len(company_scores))
     print("Snapshot:", timestamp)
 
-    def load_news_history(as_of, db_path=DATABASE_PATH):
-
-        if as_of.tzinfo is None:
-            raise ValueError("as_of must include timezone")
-
-        timestamp = as_of.astimezone(timezone.utc).isoformat()
-
-        db_path = initialize_database(db_path)
-
-        connection = sqlite3.connect(db_path)
-        connection.row_factory = sqlite3.Row
-
-        try:
-
-            rows = connection.execute("""
-                                      SELECT *
-                                      FROM news_articles
-                                      WHERE observed_at <= ?
-                                      ORDER BY observed_at DESC, id DESC
-                                      """, (timestamp,)).fetchall()
-
-        finally:
-
-            connection.close()
-
-        articles = []
-        seen_keys = set()
-
-        for row in rows:
-
-            article = dict(row)
-
-            key = article["article_key"]
-
-            if key in seen_keys:
-                continue
-
-            seen_keys.add(key)
-
-            article["direct_tickers"] = json.loads(
-                article["direct_tickers"] or "[]"
-            )
-
-            article["summary"] = ""
-            article["content"] = ""
-
-            article = classify_time(
-                article,
-                as_of=as_of
-            )
-
-            if article["publication_status"] in (
-                    "unknown_date",
-                    "not_yet_published"
-            ):
-                continue
-
-            article = calculate_priority_score(article)
-
-            articles.append(article)
-
-        return articles
 def load_news_history(as_of, db_path=DATABASE_PATH):
 
     if as_of.tzinfo is None:
