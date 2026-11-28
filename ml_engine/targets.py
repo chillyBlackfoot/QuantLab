@@ -10,13 +10,27 @@ from numpy.lib.stride_tricks import sliding_window_view
 from ml_engine.dataset import session_cutoff, BENCHMARK
 
 
-# Prediction horizons and movement thresholds.
 HORIZONS = {
     3: 5,
     10: 8,
     20: 10,
     60: 20
 }
+
+REGRESSION_TARGETS = (
+    "future_return_pct",
+    "future_max_loss_pct",
+    "future_relative_return_pp",
+    "future_recovery_pct",
+)
+
+CLASSIFICATION_TARGETS = (
+    "upside_event",
+    "downside_event",
+    "profitable_event",
+)
+
+ALL_TARGETS = REGRESSION_TARGETS + CLASSIFICATION_TARGETS
 
 
 def build_targets(prices):
@@ -35,12 +49,14 @@ def build_targets(prices):
     if prices.duplicated(["ticker", "date"]).any():
         raise ValueError("Duplicate price rows")
 
-    # Align all stocks by trading session.
     wide = prices.pivot(
         index="date",
         columns="ticker",
         values="close"
     )
+
+    if BENCHMARK not in wide.columns:
+        raise ValueError("Missing benchmark")
 
     benchmark = wide[BENCHMARK].dropna()
 
@@ -57,7 +73,7 @@ def build_targets(prices):
     if days.tz is not None:
         days = days.tz_localize(None)
 
-    # Missing trading days remain missing.
+    # Missing sessions remain missing.
     wide = wide.reindex(days)
 
     stamps = np.array([
@@ -78,11 +94,11 @@ def build_targets(prices):
             if len(p) <= horizon:
                 continue
 
-            # Current close plus future closing prices.
+            # Current price plus future closing prices.
             sw = sliding_window_view(p, horizon + 1)
             bw = sliding_window_view(b, horizon + 1)
 
-            # Reject incomplete or invalid windows.
+            # Reject incomplete or invalid price windows.
             valid = (
                 np.isfinite(sw).all(axis=1)
                 & (sw > 0).all(axis=1)
@@ -107,10 +123,28 @@ def build_targets(prices):
             maximum = moves.max(axis=1)
             minimum = moves.min(axis=1)
 
-            # Benchmark performance over same period.
+            # Benchmark return.
             dax = (
                 bench[:, -1] / bench[:, 0] - 1
             ) * 100
+
+            # Maximum loss relative to entry price.
+            max_loss = np.maximum(0.0, -minimum)
+
+            # Lowest closing price including entry.
+            trough = s.min(axis=1)
+
+            # Recovery from the lowest price.
+            recovery = np.where(
+                minimum < -1e-10,
+                (s[:, -1] / trough - 1) * 100,
+                0.0
+            )
+
+            # Profitable investment at horizon end.
+            profitable = (
+                final > 1e-10
+            ).astype(int)
 
             frames.append(pd.DataFrame({
 
@@ -121,6 +155,7 @@ def build_targets(prices):
                 "horizon": horizon,
                 "move_pct": threshold,
 
+                # Original targets.
                 "final_return_pct": final,
 
                 "max_future_return_pct": maximum,
@@ -136,6 +171,17 @@ def build_targets(prices):
                 "downside_event": (
                     minimum <= -threshold + 1e-10
                 ).astype(int),
+
+                # Extended ML targets.
+                "future_return_pct": final,
+
+                "future_max_loss_pct": max_loss,
+
+                "future_relative_return_pp": final - dax,
+
+                "future_recovery_pct": recovery,
+
+                "profitable_event": profitable,
 
             }))
 
@@ -177,15 +223,34 @@ def main():
 
     targets.to_csv(args.output, index=False)
 
-    # Display target distribution.
-    print(targets.groupby("horizon").agg(
+    summary = targets.groupby("horizon").agg(
+
         observations=("ticker", "size"),
+
+        companies=("ticker", "nunique"),
+
+        mean_return_pct=("future_return_pct", "mean"),
+
+        mean_max_loss_pct=("future_max_loss_pct", "mean"),
+
+        mean_relative_pp=("future_relative_return_pp", "mean"),
+
+        mean_recovery_pct=("future_recovery_pct", "mean"),
+
+        profitable_pct=("profitable_event", "mean"),
+
         upside=("upside_event", "sum"),
+
         downside=("downside_event", "sum")
-    ))
+    )
+
+    summary["profitable_pct"] *= 100
+
+    print("\nTarget distribution:\n")
+    print(summary.round(2).to_string())
 
     print(
-        f"Saved {len(targets)} targets to {args.output}"
+        f"\nSaved {len(targets)} targets to {args.output}"
     )
 
 

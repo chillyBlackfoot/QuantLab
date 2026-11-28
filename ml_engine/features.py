@@ -82,9 +82,18 @@ def news_features(articles, ticker, cutoff):
         values = []
         for article in rows:
             # Optional historical scores must themselves have been available.
-            if not article.get('scores_available_at'):
+            score_time = article.get('scores_available_at')
+
+            if key in NEWS_SCORES:
+                score_time = article.get(
+                    'enrichment_scores_available_at',
+                    score_time
+                )
+
+            if not score_time:
                 continue
-            scored_at = timestamp(article['scores_available_at'])
+
+            scored_at = timestamp(score_time)
             if not timestamp(article['available_at']) <= scored_at <= cutoff:
                 continue
             val = number(article.get(key))
