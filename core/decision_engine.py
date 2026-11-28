@@ -139,6 +139,17 @@ def build_report(
 
         return report
 
+    # Central validation: direct callers must not bypass source timestamps.
+    if mode != "mock":
+        from core.news_contract import validate_news
+        try:
+            validate_news(news, market["ticker"], as_of)
+            if mode == "live" and news.get("assessment_method") == "manual_demo_rubric":
+                raise ValueError("Manual replay scores are not live evidence")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            report["reasons"].append("Invalid or unavailable news evidence.")
+            return report
+
     # -----------------------------------------
     # 5. RISK AND EVIDENCE SCORES
     # -----------------------------------------

@@ -244,3 +244,9 @@ __pycache__/
 data/raw/
 data/processed/
 models/trained/
+# Local ML datasets, forecast exports and simulated history
+data/ml/
+data/history/
+*.joblib
+*.db-wal
+*.db-shm

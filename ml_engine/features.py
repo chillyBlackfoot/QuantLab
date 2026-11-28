@@ -13,10 +13,15 @@ MARKET_FIELDS = (
     'drawdown_pct', 'close_location', 'price_recovery_pct',
 )
 NEWS_SCORES = ('sentiment_score', 'economic_impact_score', 'risk_score')
-MARKET_FEATURES = list(MARKET_FIELDS) + ['ma20_gap_pct', 'ma50_gap_pct', 'ma200_gap_pct']
+RISK_FIELDS = ('volatility_annual_pct', 'beta', 'benchmark_correlation',
+               'max_drawdown_60d_pct', 'var_95_daily_pct', 'expected_shortfall_95_daily_pct')
+RETURN_FIELDS = tuple(f'return_{n}d_pct' for n in (5, 10, 20, 60))
+MARKET_FEATURES = list(MARKET_FIELDS + RETURN_FIELDS + RISK_FIELDS) + ['ma20_gap_pct', 'ma50_gap_pct', 'ma200_gap_pct']
+CONTEXT_SCORES = ('relevance_score', 'economic_relevance_score', 'source_score', 'priority_score')
+ALL_NEWS_SCORES = NEWS_SCORES + CONTEXT_SCORES
 NEWS_FEATURES = ['article_count', 'article_count_24h', 'source_count'] + [
-    f'{key}_mean' for key in NEWS_SCORES
-] + [f'{key}_count' for key in NEWS_SCORES]
+    f'{key}_mean' for key in ALL_NEWS_SCORES
+] + [f'{key}_count' for key in ALL_NEWS_SCORES]
 
 
 def timestamp(value):
@@ -36,7 +41,9 @@ def market_features(market, cutoff):
         raise ValueError('Market information after cutoff')
     if not market.get('latest_bar_complete'):
         raise ValueError('Daily model requires a completed daily session')
-    result = {key: number(market.get(key)) for key in MARKET_FIELDS}
+    result = {key: number(market.get(key)) for key in MARKET_FIELDS + RETURN_FIELDS}
+    risk = market.get('quantitative_risk') or {}
+    result.update({key: number(risk.get(key)) for key in RISK_FIELDS})
     price = number(market.get('price'))
     if not isfinite(price) or price <= 0:
         raise ValueError('Invalid stock price')
@@ -71,7 +78,7 @@ def news_features(articles, ticker, cutoff):
         'source_count': len({a['provider'] for a in rows}),
         'news_text': '\n'.join(a.get('title', '') + '\n' + a.get('text', '') for a in rows) or 'no_news_articles',
     }
-    for key in NEWS_SCORES:
+    for key in ALL_NEWS_SCORES:
         values = []
         for article in rows:
             # Optional historical scores must themselves have been available.
@@ -81,7 +88,7 @@ def news_features(articles, ticker, cutoff):
             if not timestamp(article['available_at']) <= scored_at <= cutoff:
                 continue
             val = number(article.get(key))
-            lower = 0 if key == 'risk_score' else -100
+            lower = -100 if key in ('sentiment_score','economic_impact_score') else 0
             if isfinite(val) and lower <= val <= 100:
                 values.append(val)
         result[f'{key}_mean'] = float(np.mean(values)) if values else np.nan

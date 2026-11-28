@@ -19,7 +19,7 @@ TARGETS = ('upside_event', 'downside_event')
 VARIANTS = ('market', 'news', 'combined')
 
 
-def chronological_split(data, fraction=0.8):
+def chronological_split(data, fraction=0.8, *, test_start=None):
     # Split ALL tickers by the same date; purge overlapping training labels.
     if not 0 < fraction < 1:
         raise ValueError('Invalid train fraction')
@@ -32,7 +32,7 @@ def chronological_split(data, fraction=0.8):
     index = int(len(dates) * fraction)
     if not 0 < index < len(dates):
         raise ValueError('Not enough distinct observation dates')
-    boundary = dates[index]
+    boundary = timestamp(test_start) if test_start is not None else dates[index]
     train = data.loc[(data.as_of < boundary) & (data.label_end < boundary)].copy()
     test = data.loc[data.as_of >= boundary].copy()
     if train.empty or test.empty:
@@ -58,14 +58,17 @@ def make_model(variant):
                      ('classifier', LogisticRegression(max_iter=1000, class_weight='balanced', random_state=42))])
 
 
-def train_models(data, min_class=20):
+def train_models(data, min_class=20, *, variants=VARIANTS, test_start=None):
     if min_class < 1:
         raise ValueError('min_class must be positive')
     if data[['horizon', 'move_pct']].drop_duplicates().shape[0] != 1:
         raise ValueError('Mixed prediction targets')
     data = data.copy()
-    data['news_text'] = data['news_text'].fillna('no_news_articles').astype(str)
-    train, test = chronological_split(data)
+    if not variants or not set(variants) <= set(VARIANTS):
+        raise ValueError('Invalid model variants')
+    if any(v in ('news', 'combined') for v in variants):
+        data['news_text'] = data['news_text'].fillna('no_news_articles').astype(str)
+    train, test = chronological_split(data, test_start=test_start)
     metrics = {'train_rows': len(train), 'test_rows': len(test),
                'train_end': str(train.as_of.max()), 'test_start': str(test.as_of.min()),
                'models': {}}
@@ -78,7 +81,7 @@ def train_models(data, min_class=20):
             raise ValueError(f'Not enough training examples for {target}: {counts.to_dict()}')
         metrics['models'][target] = {}
         models[target] = {}
-        for variant in VARIANTS:
+        for variant in variants:
             model = make_model(variant)
             model.fit(train, train[target])
             scores = model.predict_proba(test)[:, 1]
@@ -95,7 +98,8 @@ def train_models(data, min_class=20):
             }
             models[target][variant] = model
     bundle = {'models': models, 'horizon': int(data.horizon.iloc[0]), 'move_pct': float(data.move_pct.iloc[0]),
-              'trained_label_end': train.label_end.max().isoformat(), 'model_type': 'daily_logistic_regression_v1'}
+              'trained_label_end': train.label_end.max().isoformat(), 'model_type': 'daily_logistic_regression_v2',
+              'variants': tuple(variants)}
     return bundle, metrics
 
 
@@ -103,6 +107,13 @@ def predict_movement(bundle, market, articles, cutoff, *, coverage_verified=Fals
     # Same feature extraction as training. No intraday or unverified news inputs.
     if not coverage_verified:
         raise ValueError('News coverage must be verified for the complete lookback')
+    if bundle.get('mode') == 'market-only':
+        raise ValueError('Market-only benchmark is not a combined prediction model')
+    if bundle.get('mode') == 'combined':
+        if market.get('price_basis') != bundle.get('price_basis'):
+            raise ValueError('Inference price basis must match training')
+        if (market.get('quantitative_risk') or {}).get('tail_samples', 0) < 252:
+            raise ValueError('Inference requires the full 252-return risk window')
     cutoff = timestamp(cutoff)
     if timestamp(bundle['trained_label_end']) >= cutoff:
         raise ValueError('Model was trained using labels unavailable at this cutoff')

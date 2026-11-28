@@ -222,9 +222,11 @@ def model_metrics():
     for base in (ROOT / 'ml_engine', ROOT / 'data', ROOT / 'models', ROOT / 'artifacts', ROOT):
         if not base.exists():
             continue
-        paths = base.glob('model.*.metrics.json') if base == ROOT else base.rglob('model.*.metrics.json')
+        paths = list(base.glob('model*.metrics.json') if base == ROOT else base.rglob('model*.metrics.json'))
+        if base == ROOT / 'data':
+            paths += list((base / 'ml').glob('*/metrics.json'))
         for path in paths:
-            model = path.with_name(path.name.replace('.metrics.json', '.joblib'))
+            model = path.with_name('models.joblib' if path.name == 'metrics.json' else path.name.replace('.metrics.json', '.joblib'))
             try:
                 metrics = json.loads(path.read_text(encoding='utf-8'))
                 result.append((str(path.relative_to(ROOT)), model.exists(), metrics))

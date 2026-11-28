@@ -15,9 +15,10 @@ def validate_news(news: dict, ticker: str, cutoff: str) -> None:
     limit = parse_timestamp(cutoff)
     if news.get("ticker") != ticker:
         raise ValueError("News ticker mismatch")
-    if parse_timestamp(news["as_of"]) > limit:
+    assessed = parse_timestamp(news["as_of"])
+    if assessed > limit:
         raise ValueError("News assessment unavailable at cutoff")
-    if news.get("data_status") != "ok":
+    if news.get("data_status") != "ok" or news.get("is_mock") or news.get("assessment_method") == "mock":
         raise ValueError("News data not ready for a real assessment")
     sources = news.get("sources")
     if not isinstance(sources, list) or not sources:
@@ -25,7 +26,9 @@ def validate_news(news: dict, ticker: str, cutoff: str) -> None:
     for source in sources:
         if not source.get("url") or not source.get("provider"):
             raise ValueError("News source URL or provider missing")
-        if parse_timestamp(source["published_at"]) > limit:
+        published = parse_timestamp(source["published_at"])
+        available = parse_timestamp(source.get("available_at", source["published_at"]))
+        if not published <= available <= assessed:
             raise ValueError("News source unavailable at the decision cutoff")
     # Required numerical fields must be finite and within their ranges.
     for key in ("sentiment_score", "economic_impact_score",

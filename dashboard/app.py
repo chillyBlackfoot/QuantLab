@@ -18,7 +18,7 @@ from dashboard import backend as B
 st.set_page_config(page_title='QuantLab | Market Intelligence', page_icon='📈', layout='wide', initial_sidebar_state='expanded')
 
 C = dict(bg='#0B1120', card='#151F30', border='#263449', text='#F1F5F9', muted='#94A3B8', cyan='#38BDF8', violet='#818CF8', green='#34D399', red='#F87171', amber='#FBBF24')
-PAGES = ['Overview', 'Market Scanner', 'News Intelligence', 'Investment Reports', 'Event Performance', 'AI Model Performance']
+PAGES = ['Overview', 'Market Scanner', 'News Intelligence', 'Investment Reports', 'Event Performance', 'Historical Strategy', 'AI Model Performance']
 
 st.markdown('''<style>
 .stApp {background:#0B1120; color:#F1F5F9;}
@@ -390,11 +390,30 @@ def ml_page(mode):
     if not metrics: st.info('Model unavailable — no model metrics artifact found.'); return
     for path,exists,data in metrics:
         with st.container(border=True):
-            st.subheader('Market-only model' if 'model.market.' in path else 'Model artifact · type must be verified')
+            st.subheader('Market-only baseline' if data.get('mode') == 'market-only' or 'model.market.' in path else 'Combined model' if data.get('mode') == 'combined' else 'Model artifact · type must be verified')
             st.caption(path)
             st.write('Paired model file present' if exists else 'Model unavailable — paired model file missing')
             st.caption('Artifact presence does not establish compatibility or predictive validity.')
-            st.json(data)
+            if data.get('horizons'):
+                rows=[]
+                for h, report in data['horizons'].items():
+                    for target, models in report['models'].items():
+                        for variant, scores in models.items():
+                            rows.append({'Horizon': int(h), 'Direction': target.replace('_event',''), 'Model': variant,
+                                'Event rate': scores['test_event_rate'], 'Average precision': scores['average_precision'],
+                                'ROC-AUC': scores['roc_auc'], 'Test rows': report['test_rows']})
+                st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+                st.caption('Research only · scores are not calibrated probabilities or evidence of profitable trading.')
+            with st.expander('Raw validation metrics'): st.json(data)
+
+
+def strategy_page():
+    from demo.history_view import render_strategy_history
+    heading('07 / Strategy replay', 'Historical strategy', 'Full-period retrospective simulation, separate from the event replay cutoff.')
+    variant = st.radio('Strategy inputs', ['market-only','combined'], horizontal=True)
+    protection = st.checkbox('Profit protection', value=True)
+    shadow = st.checkbox('Show ML shadow scores', value=False)
+    render_strategy_history(mode=variant, profit_protection=protection, ml_shadow=shadow)
 
 
 with st.sidebar:
@@ -431,6 +450,7 @@ def render():
     elif page=='News Intelligence': news_page(rows,names)
     elif page=='Investment Reports': report_page(rows,names,benchmark,mode)
     elif page=='Event Performance': performance_page(rows,names,benchmark,mode)
+    elif page=='Historical Strategy': strategy_page()
     elif page=='AI Model Performance': ml_page(mode)
     st.divider(); st.caption('QuantLab · Research assistance, not an investment execution platform. Market data may be delayed; reports may contain uncertain interpretations.')
 
