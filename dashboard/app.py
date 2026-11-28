@@ -6,11 +6,15 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import json
+import os
+import subprocess
+import hashlib
 from urllib.parse import urlparse
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from dashboard import backend as B
+from dashboard import workspace as W
 from dashboard.presentation import aware, number, load_snapshot, matching_forecast, price_frame, event_performance
 from configs.market import WATCHLIST, BENCHMARK
 from core.database import DB_PATH
@@ -100,6 +104,125 @@ def archive_prices():
     except (OSError, ValueError): return pd.DataFrame()
 
 
+@st.cache_data(ttl=60,show_spinner=False)
+def forecast_dates():
+    try: return W.replay_dates(RUN/'forecasts.csv'), None
+    except Exception as exc: return [],str(exc)
+
+
+@st.cache_data(ttl=300,show_spinner=False)
+def history_articles():
+    from ml_engine.dataset import read_articles
+    for p in (ROOT/'data/ml/articles.enriched.jsonl',ROOT/'data/ml/articles.archive.full.2022-2026.jsonl'):
+        if p.is_file():
+            try: return read_articles(p)
+            except Exception: continue
+    return []
+
+
+@st.cache_data(ttl=30,show_spinner=False)
+def observed_context(cutoff):
+    try: return W.observed_news_rows(NEWS_DB,cutoff),None
+    except Exception as exc: return [],str(exc)
+
+
+@st.cache_data(ttl=120,show_spinner=False)
+def replay_at(at):
+    try: return W.replay_snapshot(RUN,at,archive_prices(),history_articles(),WATCHLIST),None
+    except Exception as exc: return {},str(exc)
+
+
+@st.cache_data(ttl=60,show_spinner=False)
+def saved_live_prices(filename):
+    if not filename or Path(filename).name!=filename or not filename.startswith('live-prices-') or not filename.endswith('.csv'): return pd.DataFrame()
+    try: return pd.read_csv(RUN/filename)
+    except (OSError,ValueError): return pd.DataFrame()
+
+
+def context_prices(mode,snapshot):
+    if mode=='live':
+        p=saved_live_prices(snapshot.get('price_artifact'))
+        if not p.empty: return p,'Saved live inference bars'
+    p=archive_prices()
+    return p,('Saved historical price archive' if not p.empty else 'No local price artifact')
+
+
+def context_cutoff(mode,snapshot,raw):
+    cutoff=aware(snapshot.get('as_of'))
+    if cutoff is not None: return cutoff.isoformat()
+    if mode!='live': return None
+    if raw.empty:
+        from ml_engine.live_v2 import latest_cutoff
+        return latest_cutoff(pd.Timestamp.now(tz='UTC')).isoformat()
+    from ml_engine.dataset import session_cutoff
+    dates=pd.to_datetime(raw.loc[raw.ticker==BENCHMARK,'date'],errors='coerce').dropna()
+    return session_cutoff(dates.max().date()).isoformat() if len(dates) else None
+
+
+@st.cache_data(ttl=90,show_spinner=False)
+def daily_markets(mode,cutoff,artifact):
+    if not cutoff: return {},{}
+    prices,_=context_prices(mode,{'price_artifact':artifact})
+    if prices.empty: return {},{}
+    groups={};result={};errors={}
+    for t,g in prices.groupby('ticker'):
+        try:groups[t]=price_frame(g.drop(columns='ticker'))
+        except (ValueError,KeyError,TypeError) as exc:errors[t]=str(exc)
+    dax=groups.get(BENCHMARK,EMPTY)
+    for t in WATCHLIST:
+        if t not in groups:continue
+        try:result[t]=W.daily_market(groups[t],dax,t,cutoff)
+        except Exception as exc:errors[t]=str(exc)
+    return result,errors
+
+
+def daily_research(ticker,mode,cutoff,snapshot,markets,articles):
+    if not cutoff: raise ValueError('No completed daily data cutoff available')
+    signal=next((x for x in snapshot.get('companies',[]) if x['ticker']==ticker),None) if aware(snapshot.get('as_of'))==aware(cutoff) else None
+    market=markets.get(ticker)
+    if market is None and mode=='live':
+        try:
+            stock,_=live_history(ticker,'2y');dax,_=live_history(BENCHMARK,'2y')
+            market=W.daily_market(stock,dax,ticker,cutoff)
+        except (OSError,ValueError,TypeError,KeyError):pass
+    # The actual saved inference remains useful even if its raw price artifact is
+    # missing. Do not fabricate a technical assessment, risk or opportunity score.
+    if market is None and signal and signal.get('market_status')=='evaluated':
+        price=number(signal.get('price'))
+        market={'ticker':ticker,'as_of':aware(cutoff).isoformat(),'data_status':'partial' if price is not None and price>0 else 'unavailable','price':price if price is not None and price>0 else None,'sources':[{'provider':'Yahoo Finance via yfinance','ticker':ticker,'url':f'https://finance.yahoo.com/quote/{ticker}/history/'}] if price is not None and price>0 else [],'context_status':'forecast_only'}
+    if market is None: raise ValueError('No complete stored price window or saved model signal for this company and date')
+    news=[a for a in articles if ticker in B.seq(a.get('direct_tickers'))]
+    return W.research_context(ticker,mode,cutoff,market,signal,news)
+
+
+def generated_events(mode,cutoff,snapshot,markets,articles):
+    if not cutoff: return []
+    candidates=W.signal_candidates(snapshot) if aware(snapshot.get('as_of'))==aware(cutoff) else []
+    by_ticker={x['ticker']:x for x in candidates}
+    anomalies=sorted([m for m in markets.values() if m.get('triggered')],key=lambda m:-(number(m.get('anomaly_score')) or 0))
+    tickers=list(dict.fromkeys([x['ticker'] for x in candidates]+[m['ticker'] for m in anomalies]))
+    rows=[]
+    for ticker in tickers[:12]:
+        try:
+            r=daily_research(ticker,mode,cutoff,snapshot,markets,articles)
+            r['event_kind']='market_anomaly' if r['market'].get('triggered') else 'model_signal'
+            if r['event_kind']=='model_signal' and ticker not in by_ticker: continue
+            rows.append(r)
+        except Exception: continue
+    return rows
+
+
+def run_backend(*args):
+    with st.spinner('Updating data using the existing backend…'):
+        try:
+            proc=subprocess.run([sys.executable,*args],cwd=ROOT,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=1200)
+            st.session_state['backend_log']=((proc.stdout or '')+'\n'+(proc.stderr or ''))[-20000:]
+            if proc.returncode:
+                st.error(f'Backend exited with code {proc.returncode}. See Developer → System & data.');return
+            st.cache_data.clear();st.rerun()
+        except (OSError,subprocess.TimeoutExpired) as exc:st.error(str(exc))
+
+
 @st.cache_data(ttl=180, show_spinner=False)
 def live_history(ticker, period):
     try: return B.as_of_history(B.history(ticker, period), pd.Timestamp.now(tz='Europe/Berlin')), None
@@ -134,8 +257,19 @@ def historical_history(ticker, cutoff, *, outcome=False, scenario=None):
 
 def report_history(r, ticker, outcome=False):
     if r['mode'] == 'replay': return historical_history(ticker, r['as_of'], outcome=outcome, scenario=r.get('scenario_id'))
-    frame, _ = live_history(ticker, '2y')
-    return frame if outcome else B.as_of_history(frame, r['as_of'])
+    snap,_=snapshot_store('live');raw,_=context_prices('live',snap)
+    frame=EMPTY.copy()
+    try:
+        if not raw.empty: frame=price_frame(raw.loc[raw.ticker==ticker].drop(columns='ticker'))
+    except (KeyError,ValueError,TypeError): pass
+    if not frame.empty and not outcome and B.day(r['as_of']) in frame.index:
+        return B.as_of_history(frame,r['as_of'])
+    fresh,_=live_history(ticker,'2y')
+    if not fresh.empty:
+        frame=pd.concat([frame,fresh]).sort_index()
+        frame=frame.loc[~frame.index.duplicated(keep='last')]
+    if frame.empty: frame=historical_history(ticker,r['as_of'],outcome=True)
+    return B.as_of_history(frame,pd.Timestamp.now(tz='Europe/Berlin') if outcome else r['as_of'])
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -188,8 +322,15 @@ def series_chart(stock, benchmark=None, *, ticker='DAX', mark=None, normalized=F
 
 def open_report(report_id):
     st.session_state['selected_report'] = report_id
+    st.session_state['report_source_'+mode]='Original event reports'
     st.session_state['nav'] = 'Investment Reports'
-    st.session_state['_navigate_report'] = True
+
+
+def open_company(ticker):
+    st.session_state['research_company']=ticker
+    st.session_state['report_source_'+mode]='Company research'
+    st.session_state.pop('selected_report',None)
+    st.session_state['nav']='Investment Reports'
 
 
 def report_row(r):
@@ -218,7 +359,7 @@ def show_article(a):
         if a.get('sentiment_status'): st.caption(f"Sentiment status: {a['sentiment_status']}")
         st.caption(f"Verification: {a.get('verification_status') or ('Independently verified' if a.get('independently_verified') is True else 'Not established in stored record')}")
         url=a.get('url') or a.get('source_url')
-        if isinstance(url,str) and urlparse(url).scheme in ('http','https') and urlparse(url).netloc: st.link_button('Original source',url)
+        if isinstance(url,str) and not any(ch.isspace() or ch in '<>' for ch in url) and urlparse(url).scheme in ('http','https') and urlparse(url).netloc: st.markdown(f'[Original source](<{url}>)')
 
 
 def model_notice(snapshot, mode):
@@ -231,22 +372,28 @@ def model_notice(snapshot, mode):
     else: st.caption('Historical model snapshot. Not a current forecast.')
 
 
-def overview(mode, reports, snapshot, news_at, articles):
+def overview(mode, reports, snapshot, news_at, articles, cutoff, markets, events):
     heading('Market intelligence','Market overview','Detect unusual developments, inspect the evidence and follow what happened next.')
-    cutoff=snapshot.get('as_of') or (reports[0].get('as_of') if reports else None)
-    if mode=='live': dax,_=live_history(BENCHMARK,'3mo')
+    if mode=='live':
+        raw,_=context_prices(mode,snapshot);dax=EMPTY.copy()
+        if not raw.empty and cutoff:
+            try:dax=B.as_of_history(price_frame(raw.loc[raw.ticker==BENCHMARK].drop(columns='ticker')),cutoff)
+            except (KeyError,ValueError,TypeError):pass
+        if dax.empty or not cutoff or dax.index[-1]!=B.day(cutoff):
+            dax,_=live_history(BENCHMARK,'3mo')
+        if dax.empty and cutoff: dax=historical_history(BENCHMARK,cutoff)
     elif cutoff: dax=historical_history(BENCHMARK,cutoff,scenario=reports[0].get('scenario_id') if not snapshot and reports else None)
     else: dax=EMPTY.copy()
     daily=B.daily_change(dax)
     c=st.columns(3)
     c[0].metric('DAX · last close',fmt(dax.close.iloc[-1],decimals=2) if not dax.empty else '—',fmt(daily,'%',signed=True) if daily is not None else None)
     c[1].metric('Monitored companies',len(WATCHLIST))
-    c[2].metric('Investment reports',len(reports))
+    c[2].metric('Saved event reports',len(reports))
     c=st.columns(3)
-    c[0].metric('Observed relevant news · 72h',len(articles) if mode=='live' and news_at is not None else '—')
-    c[1].metric('Unique detected events',len(B.unique_events(reports)))
+    c[0].metric('News records · 72h',len(articles) if news_at is not None else '—')
+    c[1].metric('Daily market anomalies',sum(bool(m.get('triggered')) for m in markets.values()) if markets else '—')
     c[2].metric('Daily AI signals available',sum(r.get('market_status')=='evaluated' for r in snapshot['companies']) if snapshot else '—')
-    st.caption('Daily market data: '+(str(dax.index[-1].date()) if not dax.empty else 'Unavailable')+' | Reports: '+mode.title())
+    st.caption('DAX chart last session: '+(str(dax.index[-1].date()) if not dax.empty else 'Unavailable')+' | Daily research cutoff: '+date_label(cutoff))
     if mode=='replay' and reports and snapshot and aware(reports[0].get('as_of'))!=aware(snapshot.get('as_of')):
         st.caption('Saved event reports and the daily model replay have different cutoffs. Each is labelled separately.')
     st.subheader('DAX market trend')
@@ -260,7 +407,16 @@ def overview(mode, reports, snapshot, news_at, articles):
     else: series_chart(dax.tail({'1 Week':5,'1 Month':22,'3 Months':66}[period]),height=275)
     st.subheader('Market opportunities')
     ranked=sorted(reports,key=lambda r:(number(r.get('opportunity_score')) if number(r.get('opportunity_score')) is not None else -1),reverse=True)
-    report_table(ranked,limit=5,key='overview')
+    if ranked: report_table(ranked,limit=5,key='overview')
+    elif events:
+        st.caption('Daily model opportunities and market anomalies at the selected cutoff; not stored worker events or executed orders.')
+        dataframe([{'Company':company(r['ticker']),'Move %':number(r['market'].get('daily_return_pct')),'vs DAX pp':number(r['market'].get('relative_return_pp')),'Anomaly /100':number(r['market'].get('anomaly_score')),'Trigger':', '.join(r['market'].get('triggers',[])) or 'Model signal','Entry':r.get('v2_action') or 'Unavailable','If held':r.get('v2_held_action') or 'Unavailable'} for r in events[:5]])
+        selected=st.selectbox('Inspect detected event',events[:5],format_func=lambda r:company(r['ticker']),key='overview_daily')
+        st.button('Open research report',on_click=open_company,args=(selected['ticker'],),key='overview_open_daily',type='primary')
+    else:
+        st.caption('Explore the available daily market evidence for any monitored company.')
+        ticker=st.selectbox('Research company',list(WATCHLIST),format_func=company,key='overview_research')
+        st.button('Open research report',on_click=open_company,args=(ticker,),key='overview_open_research',type='primary')
     if snapshot:
         st.subheader('Daily AI watchlist')
         model_notice(snapshot,mode)
@@ -268,19 +424,28 @@ def overview(mode, reports, snapshot, news_at, articles):
         if candidates: dataframe([{'Company':company(r['ticker']),'Ticker':r['ticker'],'Signal':'BUY · Investigate','Last close €':number(r.get('price')),'Primary model':r.get('decision_source'),'Reason':r.get('reason')} for r in candidates])
         else: st.caption('No BUY research signals in this snapshot.')
         st.caption('Research signals only. Open Market Scanner for all companies.')
+        if candidates:
+            chosen=st.selectbox('Inspect AI opportunity',candidates,format_func=lambda r:company(r['ticker']),key='overview_ai_choice')
+            st.button('Explain signal',on_click=open_company,args=(chosen['ticker'],),key='overview_ai_open')
 
 
-def scanner(mode,reports,snapshot):
+def scanner(mode,reports,snapshot,cutoff,markets):
     heading('Market scanner','Monitored companies','Compare prices and daily movements, then inspect available model signals or saved event reports.')
+    watch={}
     if mode=='live':
-        with st.spinner('Loading cached market data…'): watch=live_watch()
-    else:
-        cutoff=snapshot.get('as_of') or (reports[0].get('as_of') if reports else None)
-        watch={}
-        if cutoff:
-            for t in [*WATCHLIST,BENCHMARK]:
-                df=historical_history(t,cutoff,scenario=reports[0].get('scenario_id') if not snapshot and reports else None)
-                if not df.empty: watch[t]={'price':number(df.close.iloc[-1]),'change':B.daily_change(df),'date':str(df.index[-1].date())}
+        raw,_=context_prices(mode,snapshot)
+        if not raw.empty and cutoff:
+            for t,g in raw.groupby('ticker'):
+                try:
+                    df=B.as_of_history(price_frame(g.drop(columns='ticker')),cutoff)
+                    if not df.empty and df.index[-1]==B.day(cutoff):watch[t]={'price':number(df.close.iloc[-1]),'change':B.daily_change(df),'date':str(df.index[-1].date())}
+                except (KeyError,ValueError,TypeError):continue
+        if not watch and not snapshot:
+            with st.spinner('Loading cached market data…'):watch=live_watch()
+    elif cutoff:
+        for t in [*WATCHLIST,BENCHMARK]:
+            df=historical_history(t,cutoff,scenario=reports[0].get('scenario_id') if not snapshot and reports else None)
+            if not df.empty: watch[t]={'price':number(df.close.iloc[-1]),'change':B.daily_change(df),'date':str(df.index[-1].date())}
     signals={r['ticker']:r for r in snapshot.get('companies',[])}
     by={}
     for r in reports: by.setdefault(r['ticker'],r)
@@ -292,8 +457,8 @@ def scanner(mode,reports,snapshot):
             saved_at=aware(snapshot.get('as_of'))
             v={'price':s['price'],'date':str(saved_at.tz_convert('Europe/Berlin').date()) if saved_at is not None else None}
         move=number(v.get('change')); dm=number(dax.get('change'))
-        rows.append({'Company':name,'Ticker':t,'Close €':v.get('price'),'Day %':move,'vs DAX pp':move-dm if move is not None and dm is not None and v.get('date')==dax.get('date') else None,'Price date':v.get('date'),'AI signal':s.get('action','UNAVAILABLE'),'Opportunity /100':number(r.get('opportunity_score')),'Risk /100':number(B.obj(r.get('news')).get('risk_score')),'Last report':date_label(r.get('as_of')) if r else None})
-    st.caption('Prices are completed daily bars; provider quotes are cached for up to 10 minutes in the scanner. AI signals and stored report scores have separate timestamps; report scores describe the last saved event, not today’s market.')
+        rows.append({'Company':name,'Ticker':t,'Close €':v.get('price'),'Day %':move,'vs DAX pp':move-dm if move is not None and dm is not None and v.get('date')==dax.get('date') else None,'Price date':v.get('date'),'AI signal':s.get('action','UNAVAILABLE'),'Opportunity /100':number(r.get('opportunity_score')),'Risk /100':number(B.obj(r.get('news')).get('risk_score')),'Anomaly /100':number(markets.get(t,{}).get('anomaly_score')),'Last report':date_label(r.get('as_of')) if r else None})
+    st.caption('Completed daily bars from saved data where available; live provider fallback is cached. AI signals and stored event scores have separate timestamps.')
     model_notice(snapshot,mode)
     a,b,c=st.columns(3)
     query=a.text_input('Search company or ticker',key='scan_search')
@@ -305,7 +470,8 @@ def scanner(mode,reports,snapshot):
     s=signals.get(ticker)
     if s: prediction(s,snapshot)
     else: st.info('Model unavailable for this company and mode.')
-    if ticker in by: st.button('View latest investment report',on_click=open_report,args=(by[ticker]['report_id'],),key='scanner_report',type='primary')
+    st.button('Open research report',on_click=open_company,args=(ticker,),key='scanner_research',type='primary')
+    if ticker in by: st.button('View original event report',on_click=open_report,args=(by[ticker]['report_id'],),key='scanner_report')
 
 
 @st.cache_data(ttl=60,show_spinner=False)
@@ -323,7 +489,7 @@ def prediction(r,snapshot):
         st.write(r.get('reason') or 'No decision explanation stored.')
         st.caption('As of '+date_label(snapshot.get('as_of'))+' · Research only; no orders or portfolio. HOLD may indicate insufficient evidence.')
         signals=r.get('signals',{})
-        source_rows=[{'Model':s.title(),'Signal':v.get('direction_label'),'Status':label(v.get('status'))} for s,v in signals.items()]
+        source_rows=[{'Model':s.title(),'Signal':v.get('signal'),'Direction':v.get('direction_label'),'Status':label(v.get('status'))} for s,v in signals.items()]
         dataframe(source_rows)
         available=[s for s in ('market','news','combined') if B.obj(signals.get(s)).get('forecasts')]
         if not available: st.info('Model unavailable.');return
@@ -349,28 +515,24 @@ def prediction(r,snapshot):
                     st.write(f"{e.get('gate','')} · {e.get('title','')}")
                     st.caption(str(e.get('gate_reasons') or 'Quality gate passed'))
                     url=e.get('url')
-                    if isinstance(url,str) and urlparse(url).scheme in ('https','http') and urlparse(url).netloc: st.link_button('Source',url)
+                    if isinstance(url,str) and not any(ch.isspace() or ch in '<>' for ch in url) and urlparse(url).scheme in ('https','http') and urlparse(url).netloc: st.markdown(f'[Source](<{url}>)')
 
 
 def news_page(mode,reports,news_at,articles):
     heading('Financial intelligence','News intelligence','Inspect source quality, relevance and economic context. An article is evidence, not an investment instruction.')
     if mode=='replay':
-        if not reports: st.info('No archived event reports in the database.');return
-        report=st.selectbox('Historical event',reports,format_func=lambda r:f"{company(r['ticker'])} · {date_label(r['as_of'])}",key='news_replay')
-        articles=B.report_articles(report)
-        st.caption('Only evidence stored in the original historical report is displayed.')
+        st.caption('Original report sources for a saved event case, otherwise historical headlines available by the replay cutoff. Archive availability is reconstructed; original versions are not independently verified.')
     else: st.caption('Latest observed news scan: '+date_label(news_at)+' · Recent relevant articles from the existing news database (72 hours).')
     a,b=st.columns(2);t=a.selectbox('Company',['All',*WATCHLIST],format_func=lambda x:x if x=='All' else company(x),key='news_company');q=b.text_input('Search headlines',key='news_text')
-    filtered=[r for r in articles if (t=='All' or t in B.seq(r.get('direct_tickers')) or (mode=='replay' and report['ticker']==t)) and q.casefold() in str(r.get('title','')).casefold()]
+    filtered=[r for r in articles if (t=='All' or t in B.seq(r.get('direct_tickers'))) and q.casefold() in str(r.get('title','')).casefold()]
     st.caption(f'{len(filtered)} matching articles')
     if not filtered: st.info('No relevant observed articles in this selection. Missing coverage is not evidence of no news.');return
     limit=st.selectbox('Articles to show',[10,25,50],index=0,key='news_limit')
     for a in filtered[:limit]: show_article(a)
 
 
-def reports_page(mode,reports,snapshot):
-    heading('Explainable research','Investment reports','Understand the event, review the original market and news assessment, and inspect the suggested research steps.')
-    if not reports: st.info('No actual investment reports saved in this mode. Start the existing report worker with a real news analyzer or generate the existing historical replay.');return
+def original_reports_page(mode,reports,snapshot):
+    if not reports: return
     a,b,c=st.columns(3);ticker=a.selectbox('Company',['All',*WATCHLIST],format_func=lambda x:x if x=='All' else company(x),key='report_filter_company');min_score=b.slider('Minimum opportunity score',0,100,0,key='report_score');max_risk=c.slider('Maximum risk score',0,100,100,key='report_risk')
     direction=st.radio('Market development',['All','Positive','Negative'],horizontal=True,key='report_move')
     with st.expander('More filters'):
@@ -394,7 +556,7 @@ def reports_page(mode,reports,snapshot):
     st.caption(f"Original report · {mode.title()} · {date_label(r['as_of'])}")
     if n.get('assessment_method')=='manual_demo_rubric': st.warning('Historical replay: manually assigned illustrative news scores, not an AI-generated news assessment.')
     a,b,c=st.columns(3);a.metric('Assessment',label(r.get('assessment')));b.metric('Opportunity',fmt(r.get('opportunity_score'),'/100',1));c.metric('Risk',fmt(n.get('risk_score'),'/100',1))
-    summary_tab,evidence_tab,decision_tab=st.tabs(['Event overview','Evidence & scoring','AI & next steps'])
+    summary_tab,evidence_tab,decision_tab,research_tab=st.tabs(['Event overview','Evidence & scoring','AI & next steps','Research report'])
     with summary_tab:
         st.subheader('What happened?');st.write(n.get('summary') or 'No narrative stored.');text_lines(r.get('reasons'))
         st.subheader('Market reaction');a,b,c=st.columns(3);a.metric('Price at detection',fmt(m.get('price'),' €'));b.metric('Price change',fmt(m.get('daily_return_pct'),'%',signed=True));c.metric('Relative to DAX',fmt(m.get('relative_return_pp'),' pp',signed=True))
@@ -424,6 +586,13 @@ def reports_page(mode,reports,snapshot):
         st.subheader('News evidence');articles=B.report_articles(r)
         if not articles: st.caption('No source records stored.')
         for a in articles: show_article(a)
+        if mode=='replay': extra=W.archived_news(history_articles(),r['as_of'],hours=90*24)
+        else: extra,_=observed_context(r['as_of'])
+        extra=W.company_articles(extra,r['ticker'],r['as_of'])
+        if extra:
+            with st.expander('Additional dated company evidence'):
+                st.caption('Supplemental context, not a change to the original assessment.')
+                for article in extra[:8]:show_article(article)
     with decision_tab:
         st.subheader('AI prediction')
         match=matching_forecast(snapshot,r)
@@ -435,46 +604,167 @@ def reports_page(mode,reports,snapshot):
         st.subheader('Suggested next steps');text_lines(r.get('next_steps'))
 
 
-def event_page(mode,reports):
-    heading('Verify outcomes','Event performance','Follow the latest three distinct market events. Returns describe market movements, never realized user profits.')
-    events=B.unique_events(reports)[:3]
-    if not events: st.info('No detected events to track in this mode. The tracker uses saved event reports, not simulated trades or BUY signals.');return
-    for r in events:
+    with research_tab:
+        try: display_markdown(W.render_research(dict(r,research_articles=extra)),r['ticker'],r['as_of'])
+        except Exception as exc: st.warning(f'Research report rendering failed: {exc}')
+
+
+def display_markdown(text,ticker,cutoff):
+    ident=hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]
+    st.markdown(text)
+    st.download_button('Download research report',text,file_name=f'QuantLab_{ticker}_{str(cutoff)[:10]}.md',mime='text/markdown',key='download_'+ident)
+    if os.getenv('GROQ_API_KEY','').strip():
+        if st.button('Add AI research interpretation',key='llm_'+ident):
+            try:
+                from intelligence_engine.llm_research_analyst import enrich_report
+                with st.spinner('Analyzing existing report evidence…'):
+                    st.session_state['llm_'+ident+'_result']=enrich_report(text)
+            except Exception as exc:st.warning(f'Optional AI interpretation unavailable: {exc}')
+        if st.session_state.get('llm_'+ident+'_result'):
+            with st.expander('AI interpretation · based on original report',expanded=True):
+                st.markdown(st.session_state['llm_'+ident+'_result'])
+    else: st.caption('Deterministic research report. Optional LLM interpretation requires GROQ_API_KEY on the server.')
+
+
+def reports_page(mode,reports,snapshot,cutoff,markets,articles):
+    heading('Explainable research','Investment research','Read a company research report, inspect the current AI evidence or open the original stored event.')
+    types=['Company research']+(['Original event reports'] if reports else [])
+    initial=1 if reports and (st.session_state.get('selected_report') or (mode=='replay' and not snapshot and reports[0].get('scenario_id'))) else 0
+    k='report_source_'+mode
+    if st.session_state.get(k) not in types:st.session_state[k]=types[initial]
+    tab=st.radio('Report source',types,horizontal=True,key=k)
+    if tab=='Original event reports':
+        original_reports_page(mode,reports,snapshot);return
+    if st.session_state.get('research_company') not in WATCHLIST:st.session_state['research_company']=next((r['ticker'] for r in snapshot.get('companies',[]) if r.get('action')=='BUY'),next(iter(WATCHLIST)))
+    ticker=st.selectbox('Company',list(WATCHLIST),format_func=lambda t:f'{company(t)} · {t}',key='research_company')
+    sig=None;stored_text=None
+    try:
+        sig,stored_text=W.signal_report(ticker,mode,aware(cutoff).tz_convert('Europe/Berlin').date().isoformat() if cutoff else None)
+        if sig is not None and (not cutoff or aware(sig.get('signal_at')) is None or aware(sig['signal_at'])>aware(cutoff)): sig,stored_text=None,None
+    except Exception as exc:
+        st.caption(f'Saved signal service: {exc}')
+    try:r=daily_research(ticker,mode,cutoff,snapshot,markets,articles)
+    except Exception as exc:
+        r=None;st.caption(f'Daily context: {exc}')
+    # Actual saved trading signal is rendered using the existing research service.
+    if r is None and not stored_text:
+        st.info('No complete daily price window for this selection yet. Choose another company/date or update the live data from the sidebar.');return
+    options=(['Daily research'] if r else [])+(['Saved strategy research'] if stored_text else [])
+    choice=st.radio('Analysis',options,horizontal=True,key='research_variant_'+mode+'_'+ticker+'_'+str(cutoff))
+    if choice=='Saved strategy research':
+        st.caption('Original persisted strategy signal · '+date_label(sig.get('signal_at'))+' · Separate from daily V2 predictions.')
+        display_markdown(stored_text,ticker,sig['signal_at']);return
+    m=r['market'];st.caption('Daily research · '+date_label(r['as_of'])+' · Actual market assessment, not a stored worker report.')
+    a,b,c=st.columns(3);a.metric('Price',fmt(m.get('price'),' €'));b.metric('vs DAX',fmt(m.get('relative_return_pp'),' pp',signed=True));c.metric('Anomaly',fmt(m.get('anomaly_score'),'/100',1))
+    match=matching_forecast(snapshot,r)
+    if match:
+        st.subheader('AI decision');a,b=st.columns(2);a.metric('Entry signal',match.get('action','UNAVAILABLE'));b.metric('If already held',match.get('if_held_action') or 'UNAVAILABLE');st.write(match.get('reason') or 'No reason stored')
+        if match.get('if_held_reason'): st.caption('Position review: '+str(match['if_held_reason']))
+        st.caption('Daily V2 research signal. Not an executed investment.')
+    if m.get('context_status')=='forecast_only':st.caption('Saved forecast available; full technical market assessment not available for this cutoff.')
+    else:st.write('Market triggers: '+(', '.join(m.get('triggers',[])) or 'No market anomaly'))
+    stock=report_history(r,ticker);dax=report_history(r,BENCHMARK)
+    series_chart(stock.tail(66),dax.tail(66),ticker=ticker,normalized=True,mark=r['as_of'],height=275)
+    if match:
+        with st.expander('Model evidence and forecast horizons'):prediction(match,snapshot)
+    relevant=W.company_articles(r.get('research_articles',[]),ticker,r['as_of'])
+    recent=W.company_articles(relevant,ticker,r['as_of'],hours=72)
+    st.subheader('News intelligence')
+    a,b=st.columns(2);a.metric('News · 72h',len(recent));b.metric('News context · 90d',len(relevant))
+    st.caption('Historical headlines reconstructed at the selected cutoff.' if mode=='replay' else 'Observed company news available by the daily model cutoff. Full legacy NewsAssessment is separate.')
+    if relevant:
+        for article in (recent or relevant)[:5]: show_article(article)
+        if not recent: st.caption('No eligible headline in the last 72 hours; older dated headlines are shown as context.')
+        if len(relevant)>5:
+            with st.expander('More company headlines'):
+                shown={x.get('article_id') for x in (recent or relevant)[:5]}
+                for article in [x for x in relevant if x.get('article_id') not in shown][:15]:show_article(article)
+    else: st.caption('No company-matched evidence available by this cutoff. The model does not receive invented news.')
+    if mode=='live':
+        latest_at=pd.Timestamp.now(tz='UTC').floor('min')
+        latest,err=observed_context(latest_at.isoformat())
+        later=[a for a in W.company_articles(latest,ticker,latest_at,hours=72) if aware(a.get('available_at') or a.get('observed_at'))>aware(r['as_of'])]
+        if later:
+            with st.container(border=True):
+                st.subheader('News since the model cutoff')
+                st.caption('Newly observed evidence. Not used in the earlier daily AI signal.')
+                for article in later[:5]:show_article(article)
+        if not relevant and not later:
+            if st.button('Refresh observed news',key='report_refresh_news'):
+                run_backend('-m','intelligence_engine.news_pipeline')
+    try:
+        with st.expander('Full research report & download',expanded=True):
+            display_markdown(W.render_research(r),ticker,r['as_of'])
+    except Exception as exc:st.warning(f'Research report rendering failed: {exc}')
+
+
+def event_page(mode,reports,events,snapshot):
+    heading('Verify the assessment','Event & signal performance','See the original BUY / HOLD / SELL research signals and what the market did afterward. No virtual portfolio or trading execution.')
+    saved=B.unique_events(reports)
+    # Show the selected day's model opportunities even if stored worker events exist.
+    selected=[];seen=set()
+    for r in [*events,*saved]:
+        key=(r.get('ticker'),B.day(r.get('as_of')))
+        if key in seen: continue
+        seen.add(key);selected.append(r)
+        if len(selected)==3:break
+    if not selected:
+        st.caption('No recorded market anomaly or actionable model signal at this cutoff. The scanner still shows all available HOLD decisions.')
+        st.button('Open Market Scanner',on_click=lambda:st.session_state.update(nav='Market Scanner'),key='event_open_scanner')
+        return
+    reveal=mode=='live' or st.checkbox('Reveal later prices and returns',key='reveal_replay_outcomes')
+    if not reveal: st.caption('The original event cards are visible now. Reveal subsequent prices when ready.')
+    for r in selected:
         with st.container(border=True):
-            st.subheader(company(r['ticker'])+' · '+r['ticker']);st.caption(f"Detected {date_label(r['as_of'])} · Original assessment: {label(r.get('assessment'))}")
-            st.write(B.obj(r.get('news')).get('summary') or 'No event description stored.')
-            stock=report_history(r,r['ticker'],True);dax=report_history(r,BENCHMARK,True)
-            try: p=event_performance(r,stock,dax)
-            except Exception as exc: st.info(f'Outcome unavailable: {exc}');continue
-            if p.get('error'): st.info(p['error']);continue
-            a,b,c=st.columns(3);a.metric('Reference price',fmt(p['reference'],' €'));b.metric('Latest completed close',fmt(p.get('latest'),' €'));c.metric('Return since detection',fmt(p.get('return'),'%',signed=True))
-            a,b,c=st.columns(3);a.metric('After 1 trading day',fmt(p.get('r1'),'%',signed=True) if p.get('r1') is not None else p['r1_status']);b.metric('After 3 trading days',fmt(p.get('r3'),'%',signed=True) if p.get('r3') is not None else p['r3_status']);c.metric('DAX same period',fmt(p.get('benchmark'),'%',signed=True))
-            direction=p.get('direction_correct');st.caption('Directional target: '+('Reached' if direction is True else 'Not reached' if direction is False else 'Not evaluable / pending')+' · '+p.get('benchmark_note',''))
-            if p.get('latest_date') is not None: st.caption('Last evaluation date: '+str(p['latest_date'].date()))
-            d=B.day(r['as_of']); end=B.day(pd.Timestamp.now(tz='Europe/Berlin'))
-            if d is not None:
-                plot_frame=B.as_of_history(stock,pd.Timestamp.now(tz='Europe/Berlin'))
-                plot_frame=plot_frame.loc[(plot_frame.index>=d-pd.Timedelta(days=14))&(plot_frame.index<=end)]
-                series_chart(plot_frame,ticker=r['ticker'],mark=r['as_of'],height=250)
-                st.caption('Dotted line = detection date (daily resolution). Post-event prices are shown only in this evaluation view.')
-            st.button('Original report',key='event_'+r['report_id'],on_click=open_report,args=(r['report_id'],))
+            st.subheader(company(r['ticker'])+' · '+r['ticker'])
+            kind='Saved event' if r.get('origin')!='daily_research' else 'Daily market anomaly' if r.get('event_kind')=='market_anomaly' else 'Daily model signal'
+            st.caption(f"{kind} · {date_label(r['as_of'])}")
+            if kind=='Saved event':st.caption('Original assessment: '+label(r.get('assessment')))
+            match=matching_forecast(snapshot,r)
+            entry=r.get('v2_action') or (match or {}).get('action')
+            held=r.get('v2_held_action') or (match or {}).get('if_held_action')
+            a,b,c=st.columns(3);a.metric('Entry signal',entry or 'Unavailable');b.metric('If already held',held or 'Unavailable');c.metric('Detection price',fmt(B.obj(r.get('market')).get('price'),' €'))
+            reason=r.get('v2_reason') or (match or {}).get('reason')
+            if reason: st.write(reason)
+            triggers=B.obj(r.get('market')).get('triggers',[])
+            if triggers: st.caption('Market triggers: '+', '.join(triggers))
+            if kind=='Saved event':st.write(B.obj(r.get('news')).get('summary') or label(r.get('assessment')))
+            if reveal:
+                stock=report_history(r,r['ticker'],True);dax=report_history(r,BENCHMARK,True)
+                try: result=event_performance(r,stock,dax)
+                except Exception as exc: result={'error':str(exc)}
+                if result.get('error'):st.caption('Outcome not yet available: '+result['error'])
+                else:
+                    a,b,c=st.columns(3);a.metric('Latest completed close',fmt(result.get('latest'),' €'));b.metric('Return since event',fmt(result.get('return'),'%',signed=True));c.metric('DAX same period',fmt(result.get('benchmark'),'%',signed=True))
+                    a,b=st.columns(2);a.metric('After 1 session',fmt(result['r1'],'%',signed=True) if result.get('r1') is not None else result.get('r1_status','Pending'));b.metric('After 3 sessions',fmt(result['r3'],'%',signed=True) if result.get('r3') is not None else result.get('r3_status','Pending'))
+                    d=B.day(r['as_of'])
+                    if d is not None:
+                        chart=B.as_of_history(stock,pd.Timestamp.now(tz='Europe/Berlin'))
+                        chart=chart.loc[(chart.index>=d-pd.Timedelta(days=14))&(chart.index<=d+pd.Timedelta(days=45))]
+                        series_chart(chart,ticker=r['ticker'],mark=r['as_of'],height=230)
+                    st.caption('Market returns from the original detection price, not investment profits. '+result.get('benchmark_note',''))
+                    if result.get('direction_correct') is not None:st.caption('Original directional target: '+('Reached' if result['direction_correct'] else 'Not reached'))
+            if r.get('origin')=='daily_research':st.button('Open research report',key='event_'+r['report_id'],on_click=open_company,args=(r['ticker'],))
+            else:st.button('Open original report',key='event_'+r['report_id'],on_click=open_report,args=(r['report_id'],))
 
 
-def model_page():
-    heading('Validation','AI model performance','Measured predictive quality from the trained V2 models. Research results are not proof of trading performance.')
-    df=selected_metrics();required={'model_group','validation_skill','test_skill','target','horizon','algorithm'}
-    if df.empty or not required.issubset(df.columns): st.info('Compatible V2 validation results unavailable.');return
-    for cols in ('validation_skill','test_skill'): df[cols]=pd.to_numeric(df[cols],errors='coerce')
-    a,b,c=st.columns(3)
-    for col,source in zip((a,b,c),('market','news','combined')):
-        d=df[df.model_group==source];col.metric(source.title()+' ML',f'{int((d.test_skill>0).sum())}/{len(d)}',help='Selected targets with positive held-out test skill')
-    st.caption('Positive test skill means lower prediction error than the corresponding naive baseline. Market and news-window results use different sample scopes.')
-    h=st.selectbox('Horizon (trading days)',list(HORIZONS),key='metrics_h');d=df[(df.horizon==h)&df.model_group.isin(['market','news','combined'])&df.target.isin(['upside_event','downside_event'])]
-    fig=go.Figure()
-    for target,color in [('upside_event',COLORS['accent']),('downside_event',COLORS['secondary'])]:
-        sub=d[d.target==target];fig.add_bar(x=sub.model_group.str.title(),y=sub.test_skill*100,name=target.replace('_event','').title(),marker_color=color)
-    fig.update_layout(barmode='group');plot(fig,height=280,percent=True)
-    dataframe(d[['model_group','target','algorithm','validation_skill','test_skill','test_roc_auc']].copy() if 'test_roc_auc' in d else d[['model_group','target','algorithm','validation_skill','test_skill']]);st.caption('Skill columns in the table are fractions (0.05 = 5% improvement). Full technical results are in Developer.')
+def model_page(mode,snapshot,cutoff):
+    heading('AI models','AI predictions','Current or historical signals for the selected session. Fixed training and validation statistics are available under Developer.')
+    model_notice(snapshot,mode)
+    st.caption('Selected session: '+date_label(cutoff))
+    if not snapshot:
+        st.info('No compatible forecast for this session. Update live data or select a model replay date.');return
+    rows=W.snapshot_signal_rows(snapshot)
+    a,b,c,d=st.columns(4)
+    for col,action in zip((a,b,c),('BUY','HOLD','SELL')):col.metric(action,sum(x['entry']==action for x in rows))
+    d.metric('SELL if held',sum(x['held']=='SELL' for x in rows))
+    st.caption('Entry and existing-position review are different contexts. No trades are placed.')
+    dataframe([{'Company':company(x['ticker']),'Ticker':x['ticker'],'Entry':x['entry'],'If held':x['held'],'Primary model':x['source'],'Last close €':number(x['price'])} for x in rows])
+    available=[r['ticker'] for r in snapshot.get('companies',[]) if r.get('market_status')=='evaluated']
+    if available:
+        chosen=st.selectbox('Inspect model predictions',available,format_func=company,key='model_company')
+        r=next(x for x in snapshot['companies'] if x['ticker']==chosen)
+        prediction(r,snapshot)
 
 
 def dev_page(mode,reports,snapshot,news_at,errors):
@@ -484,8 +774,10 @@ def dev_page(mode,reports,snapshot,news_at,errors):
         dataframe([{'Component':'Reports DB','State':'Available' if Path(DB_PATH).is_file() else 'Missing','Detail':str(DB_PATH.relative_to(ROOT))},{'Component':'News DB','State':'Available' if NEWS_DB.is_file() else 'Missing','Detail':date_label(news_at)},{'Component':'Daily V2 snapshot','State':'Loaded' if snapshot else 'Unavailable','Detail':date_label(snapshot.get('as_of'))},{'Component':'Model artifact','State':'Present (not loaded by UI)' if (RUN/'models.joblib').is_file() else 'Missing','Detail':'data/ml/v2-temporal/models.joblib'},{'Component':'Worker','State':'Heartbeat unavailable','Detail':'Report timestamp is not a successful scan heartbeat.'}])
         for e in errors:
             if e: st.warning(e)
+        if st.session_state.get('backend_log'):
+            with st.expander('Last backend execution log'):st.code(st.session_state['backend_log'])
         st.code('python -m ml_engine.live_v2 --replay\npython -m ml_engine.live_v2 --refresh-news\npython -m streamlit run dashboard/app.py',language='powershell')
-        st.caption('Run the worker independently with your existing real-news adapter. The dashboard never starts, restarts or retrains backend components.')
+        st.caption('The legacy worker requires a full NewsAssessment; news_evidence supplies partial evidence. Daily company reports use the existing report generator even without a stored worker report. No worker or training is started automatically.')
         if snapshot:
             st.write('News status:',snapshot.get('news_status'));st.write('Critical event mode:',snapshot.get('event_mode'));st.json(snapshot.get('event_diagnostics',{}))
     with t2:
@@ -515,36 +807,91 @@ def dev_page(mode,reports,snapshot,news_at,errors):
                 except (OSError,ValueError): st.caption('Invalid saved summary.')
 
 
+def change_context():
+    for key in list(st.session_state.keys()):
+        if key=='selected_report' or key.startswith(('report_source_','report_picker_','reveal_replay_','research_variant_','pred_source_','pred_horizon_')):st.session_state.pop(key,None)
+
+
 with st.sidebar:
     st.markdown('<div class="ql-brand">Quant<span>Lab</span></div><div class="ql-sub">AI-POWERED MARKET INTELLIGENCE</div>',unsafe_allow_html=True)
     st.divider()
-    default_mode=1 if (RUN/'replay.latest.json').is_file() and not (RUN/'live.latest.json').is_file() else 0
-    mode_label=st.radio('Data mode',['Live','Historical Replay'],index=default_mode,key='mode_selector')
+    default_mode=1 if (RUN/'forecasts.csv').is_file() and not (RUN/'live.latest.json').is_file() else 0
+    mode_label=st.radio('Data mode',['Live','Historical Replay'],index=default_mode,key='mode_selector',on_change=change_context)
     mode='live' if mode_label=='Live' else 'replay'
+    replay_date=None;dates_error=None;scenario_report=None
+    if mode=='replay':
+        dates,dates_error=forecast_dates()
+        replay_reports,_=report_store('replay')
+        scenario_rows=[r for r in replay_reports if r.get('scenario_id')]
+        replay_options=['Model replay']+(['Saved event case'] if scenario_rows else [])
+        replay_kind=st.radio('Replay type',replay_options,index=1 if scenario_rows and not dates and not (RUN/'replay.latest.json').is_file() else 0,key='replay_kind',on_change=change_context)
+        if replay_kind=='Saved event case':
+            scenario_report=st.selectbox('Saved event case',scenario_rows,format_func=lambda r:f"{company(r['ticker'])} · {date_label(r['as_of'])}",key='replay_case',on_change=change_context)
+        elif dates:
+            # Default to a recent session with >=3 subsequent archived forecast sessions for the demo.
+            replay_date=st.selectbox('Replay session',dates,index=min(3,len(dates)-1),format_func=lambda d:aware(d).tz_convert('Europe/Berlin').strftime('%d %b %Y'),key='replay_day',on_change=change_context)
+            st.caption('Frozen daily model inputs · reveal later prices separately.')
+        else: st.caption('Using the existing saved replay snapshot, if available.')
+    else:
+        refresh_news=st.checkbox('Refresh news as well',value=True,key='refresh_news_checkbox')
+        if st.button('Update live data',type='primary',use_container_width=True):
+            run_backend('-m','ml_engine.live_v2',*(['--refresh-news'] if refresh_news else []))
+        st.caption('Daily ML uses the latest completed trading session. The button explicitly runs the existing backend once; a new news scan is optional.')
     page=st.radio('Navigation',PAGES,key='nav',label_visibility='collapsed')
     st.divider()
-    if st.button('Refresh saved data',use_container_width=True): st.cache_data.clear();st.rerun()
-    st.caption('Read-only research · no execution\n\nSaved data refreshes every 30 seconds while the page is open.')
+    if st.button('Refresh saved data',use_container_width=True):st.cache_data.clear();st.rerun()
+    st.caption('Research only · no orders · saved files checked every 30 seconds.')
 
+# Full app reruns on mode/date/navigation changes. A fragment only watches the files,
+# not the page's navigation or cached model state.
+def file_version():
+    paths=[RUN/'live.latest.json',RUN/'replay.latest.json',RUN/'forecasts.csv',DB_PATH,NEWS_DB,Path(str(DB_PATH)+'-wal'),Path(str(NEWS_DB)+'-wal')]
+    result=[]
+    for p in paths:
+        try:
+            v=p.stat();result.append((v.st_mtime_ns,v.st_size))
+        except OSError:result.append(None)
+    return tuple(result)
 
+st.session_state['_file_version']=file_version()
 @st.fragment(run_every='30s')
-def render():
-    if st.session_state.pop('_navigate_report',False):
-        st.rerun(scope='app')
-    reports,report_error=report_store(mode);snapshot,snapshot_error=snapshot_store(mode)
-    news_at,articles,news_error=current_news() if mode=='live' else (None,[],None)
-    a,b=st.columns([1,2])
-    a.caption('LIVE MODE · latest available saved data' if mode=='live' else 'HISTORICAL REPLAY · frozen evidence')
-    b.caption('System data: '+('Available' if snapshot or reports else 'Awaiting backend output')+' | Model cutoff: '+date_label(snapshot.get('as_of')))
-    st.caption(('Latest saved daily market run: ' if mode=='live' else 'Replay generated: ')+date_label(snapshot.get('generated_at'))+' · Latest saved news scan: '+date_label(news_at)+' · Latest event report: '+date_label(reports[0].get('as_of') if reports else None))
-    if report_error: st.caption('Report store: '+report_error)
-    if mode=='live' and news_error: st.caption('News store: '+news_error)
-    if page=='Overview': overview(mode,reports,snapshot,news_at,articles)
-    elif page=='Market Scanner': scanner(mode,reports,snapshot)
-    elif page=='News Intelligence': news_page(mode,reports,news_at,articles)
-    elif page=='Investment Reports': reports_page(mode,reports,snapshot)
-    elif page=='Event Performance': event_page(mode,reports)
-    elif page=='AI Model Performance': model_page()
-    else: dev_page(mode,reports,snapshot,news_at,[report_error,snapshot_error,news_error])
+def watch_files():
+    if file_version()!=st.session_state.get('_file_version'):
+        st.cache_data.clear();st.rerun(scope='app')
+watch_files()
 
-render()
+reports,report_error=report_store(mode)
+if mode=='replay' and scenario_report:
+    reports=[scenario_report];snapshot,snapshot_error={},None
+elif mode=='replay' and replay_date:
+    snapshot,snapshot_error=replay_at(replay_date)
+    # Reports from other historical dates are not attached to this session.
+    reports=[r for r in reports if aware(r.get('as_of')) is not None and B.day(r['as_of'])==B.day(replay_date) and aware(r['as_of'])<=aware(replay_date)]
+else:snapshot,snapshot_error=snapshot_store(mode)
+raw,price_source=context_prices(mode,snapshot)
+cutoff=context_cutoff(mode,snapshot,raw)
+if mode=='replay' and replay_date:cutoff=replay_date
+if mode=='replay' and scenario_report:
+    cutoff=scenario_report['as_of'];news_at=aware(cutoff);articles=[dict(a,direct_tickers=[scenario_report['ticker']]) for a in B.report_articles(scenario_report)];news_error=None;price_source='Original stored scenario'
+elif mode=='replay' and cutoff:
+    archive=history_articles();news_at=aware(cutoff) if archive else None;articles=W.archived_news(archive,cutoff);news_error=None if archive else 'Historical article archive unavailable'
+else:news_at,articles,news_error=current_news() if mode=='live' else (None,[],None)
+research_articles=[];context_news_error=None
+if cutoff and page in ('Overview','Investment Reports','Event Performance'):
+    if mode=='replay' and not scenario_report:research_articles=W.archived_news(history_articles(),cutoff,hours=90*24)
+    elif mode=='live':research_articles,context_news_error=observed_context(cutoff)
+markets,market_errors=daily_markets(mode,cutoff,snapshot.get('price_artifact'))
+events=generated_events(mode,cutoff,snapshot,markets,research_articles) if page in ('Overview','Event Performance') and not scenario_report else []
+a,b=st.columns([1,2])
+a.caption('LIVE MODE · latest saved data' if mode=='live' else 'HISTORICAL REPLAY · frozen evidence')
+b.caption('Selected data cutoff: '+date_label(cutoff)+' · '+price_source)
+if mode=='live':st.caption('Last successful saved inference: '+date_label(snapshot.get('generated_at'))+' · Latest observed news: '+date_label(news_at))
+else:st.caption('Historical model predictions and archived headlines at the selected cutoff. No later information used for assessment.')
+if mode=='live' and not snapshot:st.caption('Daily V2 model snapshot not yet generated; available market and news data are still shown. Update live data to run inference.')
+if page=='Overview':overview(mode,reports,snapshot,news_at,articles,cutoff,markets,events)
+elif page=='Market Scanner':scanner(mode,reports,snapshot,cutoff,markets)
+elif page=='News Intelligence':news_page(mode,reports,news_at,articles)
+elif page=='Investment Reports':reports_page(mode,reports,snapshot,cutoff,markets,research_articles)
+elif page=='Event Performance':event_page(mode,reports,events,snapshot)
+elif page=='AI Model Performance':model_page(mode,snapshot,cutoff)
+else:dev_page(mode,reports,snapshot,news_at,[report_error,snapshot_error,news_error,context_news_error,dates_error,*[f'{t}: {e}' for t,e in market_errors.items()]])

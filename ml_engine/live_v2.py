@@ -252,6 +252,19 @@ def main():
         close={r.ticker:float(r.close) for r in prices.loc[prices.date==day].itertuples() if r.ticker in WATCHLIST and bounded(r.close,0,float('inf')) is not None}
         events,diag=current_events(articles,at)
         result=build_snapshot(f,quality,at,WATCHLIST,mode='live_daily',counts=counts,prices=close,errors=errors,news_status=status,event_index=events,event_diagnostics=diag)
+    if not a.replay:
+        # Preserve the same raw bars actually used for the snapshot, not a later download.
+        # Publish the price artifact before the atomic JSON references it.
+        output=Path(output); output.parent.mkdir(parents=True,exist_ok=True)
+        price_name=f'live-prices-{day}-{datetime.now(timezone.utc):%H%M%S%f}.csv'
+        price_path=output.parent/price_name
+        fd,tmp=tempfile.mkstemp(dir=output.parent,suffix='.tmp'); os.close(fd)
+        try:
+            prices.to_csv(tmp,index=False)
+            os.replace(tmp,price_path)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+        result['price_artifact']=price_name
     atomic_json(output,result)
     print(f'{result["mode"]} | {result["as_of"]} | {result["actions"]} | news: {result["news_status"]}')
     for c in result['companies']: print(f'{c["ticker"]:9} {c["action"]:11} {c.get("decision_source") or "-"}')
