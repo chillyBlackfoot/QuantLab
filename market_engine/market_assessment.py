@@ -9,6 +9,9 @@ from market_engine.indicators import (
     relative_momentum,
     drawdown
 )
+from market_engine.risk_engine import (
+    assess_quantitative_risk
+)
 
 from configs.market import (
     MOMENTUM_WINDOW,
@@ -19,6 +22,14 @@ from configs.market import (
     RELATIVE_MOMENTUM_WEIGHT
 )
 
+from market_engine.indicators import (
+    price_recovery,
+    close_location,
+    momentum_change,
+    relative_momentum,
+    drawdown,
+    period_return
+)
 
 # NORMALIZATION
 # Negative values approach 0.
@@ -101,7 +112,22 @@ def assess_market(
         "drawdown_pct": dd,
 
         "stabilization_score": stabilization_score,
-        "stabilization_breakdown": components
+        "stabilization_breakdown": components,
+
+    # Historical returns across multiple horizons.
+    "return_5d_pct": period_return(bars, 5),
+    "return_10d_pct": period_return(bars, 10),
+    "return_20d_pct": period_return(bars, 20),
+    "return_60d_pct": period_return(bars, 60),
     })
+
+    # Additional historical quantitative risk analysis.
+    assessment["quantitative_risk"] = (
+        assess_quantitative_risk(
+            bars,
+            benchmark_bars,
+            latest_bar_complete
+        )
+    )
 
     return assessment

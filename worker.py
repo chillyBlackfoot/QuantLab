@@ -11,6 +11,8 @@ from core.news_contract import validate_news
 from demo.mock_news import mock_news_assessment
 from market_engine.live_data import scan_target, get_live_snapshot, assess_live_market
 
+from core.trading_engine import (init_trading,process_trading_snapshot)
+
 logger = logging.getLogger(__name__)
 
 
@@ -18,7 +20,19 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def scan_once(news_probe=None, news_analyzer=None, db_path=DB_PATH, *, mode="mock") -> int:
+def scan_once(
+        news_probe=None,
+        news_analyzer=None,
+        db_path=DB_PATH,
+        *,
+        mode="mock",
+        enable_signals=False
+) -> int:
+
+    # Initialize trading tables when enabled.
+    if enable_signals:
+        init_trading(db_path)
+
     # Real mode is opt-in; never silently fall back to synthetic news.
     if mode not in ("mock", "live"):
         raise ValueError("Worker mode must be mock or live")
@@ -53,6 +67,38 @@ def scan_once(news_probe=None, news_analyzer=None, db_path=DB_PATH, *, mode="moc
                     event_id = news_probe(ticker, observed_at)
                 except Exception:
                     logger.exception("News probe failed for %s", ticker)
+
+            # Independent trading position management.
+            if enable_signals:
+
+                try:
+
+                    signal = process_trading_snapshot(
+                        mode,
+                        stock,
+                        benchmark,
+                        market,
+                        event_id,
+                        news_analyzer,
+                        db_path
+                    )
+
+                    if signal is not None:
+                        action, reason = signal
+
+                        logger.info(
+                            "%s | Trading Signal: %s | %s",
+                            ticker,
+                            action,
+                            reason
+                        )
+
+                except Exception:
+
+                    logger.exception(
+                        "Trading review failed for %s",
+                        ticker
+                    )
 
             # One report per stock per scan; prioritize news if both trigger.
             if event_id:
@@ -123,8 +169,9 @@ if __name__ == "__main__":
     parser.add_argument("--once", action="store_true", help="Run one scan and exit")
     parser.add_argument("--mode", choices=["mock", "live"], default="mock")
     parser.add_argument("--news-module", help="Module exporting analyze_news and optionally find_relevant_event")
+    parser.add_argument("--signals",action="store_true",help="Enable simulated BUY/HOLD/SELL strategy")
     args = parser.parse_args()
-    options = {"mode": args.mode}
+    options = {"mode": args.mode,"enable_signals": args.signals}
     if args.news_module:
         module = import_module(args.news_module)
         options["news_analyzer"] = module.analyze_news
