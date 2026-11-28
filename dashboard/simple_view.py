@@ -63,24 +63,25 @@ def directional_score(strength):
 
 
 def score_color(score):
-    def score_color(score):
-        score = number(score)
+    score = number(score)
 
-        if score is None or not 0 <= score <= 100:
-            return '#94A3B8'
-        colors = [
-            '#EF4444',  # 0–9
-            '#F87171',  # 10–19
-            '#FB923C',  # 20–29
-            '#F59E0B',  # 30–39
-            '#FBBF24',  # 40–49
-            '#EAB308',  # 50–59
-            '#A3E635',  # 60–69
-            '#84CC16',  # 70–79
-            '#34D399',  # 80–89
-            '#10B981',  # 90–100
-        ]
-        return colors[min(int(score // 10), 9)]
+    if score is None or not 0 <= score <= 100:
+        return '#94A3B8'
+
+    colors = [
+        '#EF4444',  # 0–9
+        '#F87171',  # 10–19
+        '#FB923C',  # 20–29
+        '#F59E0B',  # 30–39
+        '#FBBF24',  # 40–49
+        '#EAB308',  # 50–59
+        '#A3E635',  # 60–69
+        '#84CC16',  # 70–79
+        '#34D399',  # 80–89
+        '#10B981',  # 90–100
+    ]
+
+    return colors[min(int(score // 10), 9)]
 
 
 def signal_label(signal):

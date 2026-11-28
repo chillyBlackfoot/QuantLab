@@ -2,7 +2,7 @@ from datetime import date
 
 import pandas as pd
 import pytest
-
+from test_strategy_history import prices
 from demo.strategy_evaluation import decision_hook, forecast_index, run
 from demo.strategy_history import cutoff, replay
 from ml_engine.targets import HORIZONS

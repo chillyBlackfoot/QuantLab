@@ -15,7 +15,7 @@ python -m pytest dashboard_tests/test_presentation.py -v
 python -m streamlit run dashboard/app.py
 ```
 
-The package replaces only `dashboard/app.py` and adds `dashboard/presentation.py`, `dashboard_tests/test_presentation.py`, and the optional `.streamlit/config.toml` theme. It expects the existing repository's `dashboard/backend.py`, `dashboard/outcomes.py`, `dashboard/research_data.py`, `core/database.py`, `configs/market.py`, `market_engine/collector.py`, and `market_engine/live_data.py`. The prior `QuantLab_Finish_V2.zip` supplies `ml_engine/live_v2.py` and the V2 snapshot generation; no older entry point needs to be deleted.
+The package replaces only `dashboard/app.py` and adds `dashboard/presentation.py`, `dashboard_tests/test_presentation1.py`, and the optional `.streamlit/config.toml` theme. It expects the existing repository's `dashboard/backend.py`, `dashboard/outcomes.py`, `dashboard/research_data.py`, `core/database.py`, `configs/market.py`, `market_engine/collector.py`, and `market_engine/live_data.py`. The prior `QuantLab_Finish_V2.zip` supplies `ml_engine/live_v2.py` and the V2 snapshot generation; no older entry point needs to be deleted.
 
 ## Populate actual data
 
