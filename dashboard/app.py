@@ -1,6 +1,12 @@
 """QuantLab — read-only market intelligence terminal. Run from the project root."""
 from pathlib import Path
 import sys
+
+from dashboard.automation_status import (
+    render_automation_status,
+    render_intraday_market,
+)
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -16,6 +22,7 @@ import streamlit as st
 from dashboard import backend as B
 from dashboard import workspace as W
 from dashboard import simple_view as S
+
 try:
     from intelligence_engine.report_presentation import (
         format_research_report,
@@ -27,6 +34,8 @@ except ModuleNotFoundError as exc:
 from dashboard.presentation import aware, number, load_snapshot, matching_forecast, price_frame, event_performance
 from configs.market import WATCHLIST, BENCHMARK
 from core.database import DB_PATH
+
+
 
 RUN = ROOT / 'data/ml/v2-temporal'
 PRICE_FILE = ROOT / 'data/ml/prices.csv'
@@ -492,6 +501,8 @@ def scanner(mode,reports,snapshot,cutoff,markets):
     rows.sort(key=lambda r:r['AI score'] if r['AI score'] is not None else -1,reverse=True)
     clean_table(rows);score_note();model_notice(snapshot,mode)
     choose_company(list(WATCHLIST),'simple_scan')
+    if mode == "live":
+        render_intraday_market()
 
 
 @st.cache_data(ttl=60,show_spinner=False)
@@ -789,12 +800,29 @@ def change_context():
 
 
 with st.sidebar:
-    st.markdown('<div class="ql-brand">Quant<span>Lab</span></div><div class="ql-sub">AI-POWERED MARKET INTELLIGENCE</div>',unsafe_allow_html=True)
+    st.markdown('<div class="ql-brand">Quant<span>Lab</span></div><div class="ql-sub">AI-POWERED MARKET INTELLIGENCE</div>', unsafe_allow_html=True)
     st.divider()
-    default_mode=1 if (RUN/'forecasts.csv').is_file() and not (RUN/'live.latest.json').is_file() else 0
-    mode_label=st.radio('Data mode',['Live','Historical Replay'],index=default_mode,key='mode_selector',on_change=change_context)
-    mode='live' if mode_label=='Live' else 'replay'
-    replay_date=None;dates_error=None;scenario_report=None
+
+    default_mode = 1 if (RUN/'forecasts.csv').is_file() and not (RUN/'live.latest.json').is_file() else 0
+
+    mode_label = st.radio(
+        'Data mode',
+        ['Live', 'Historical Replay'],
+        index=default_mode,
+        key='mode_selector',
+        on_change=change_context
+    )
+
+    mode = 'live' if mode_label == 'Live' else 'replay'
+
+    # NEW: Automation status
+    if mode == "live":
+        render_automation_status()
+
+    replay_date = None
+    dates_error = None
+    scenario_report = None
+
     if mode=='replay':
         dates,dates_error=forecast_dates()
         replay_reports,_=report_store('replay')

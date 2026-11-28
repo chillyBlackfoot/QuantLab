@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "running": false,
+  "pid": 2408,
+  "started_at": "2026-11-28T23:18:43.054440+00:00",
+  "heartbeat_at": "2026-11-28T23:23:25.230412+00:00",
+  "jobs": {
+    "news": {
+      "state": "success",
+      "last_attempt": "2026-11-28T23:08:19.399183+00:00",
+      "attempt_key": null,
+      "log": "data\\automation_logs\\news-20261128-230819-570700687f.log",
+      "error": null,
+      "finished_at": "2026-11-28T23:12:30.612405+00:00",
+      "details": {
+        "complete": true,
+        "pending_news_events": [],
+        "event_probe_error": null,
+        "articles_received": 641,
+        "unique_articles": 629,
+        "companies": 40,
+        "note": null
+      },
+      "last_success": "2026-11-28T23:12:30.612405+00:00",
+      "last_success_key": null
+    },
+    "market": {
+      "state": "partial",
+      "last_attempt": "2026-11-28T23:19:45.298138+00:00",
+      "attempt_key": "2026-11-27T16:30:00+00:00",
+      "log": "data\\automation_logs\\market-20261128-231945-5a9899188c.log",
+      "error": null,
+      "details": {
+        "benchmark_ok": true,
+        "evaluated": 38,
+        "expected": 40,
+        "market_errors": {
+          "G1A.DE": "Missing 15m bars at requested cutoff: G1A.DE",
+          "QIA.DE": "Missing 15m bars at requested cutoff: QIA.DE"
+        },
+        "news_errors": {},
+        "report_errors": {},
+        "reports_saved": 0,
+        "detected_events": 3,
+        "as_of": "2026-11-27T16:30:00+00:00",
+        "benchmark_price": 25431.349609375,
+        "complete": false
+      },
+      "finished_at": "2026-11-28T23:20:25.341888+00:00"
+    },
+    "ai": {
+      "state": "success",
+      "last_attempt": "2026-11-28T23:08:19.399183+00:00",
+      "attempt_key": "2026-11-27T17:00:00+00:00",
+      "log": "data\\automation_logs\\ai-20261128-230819-e4aa75fd74.log",
+      "error": null,
+      "finished_at": "2026-11-28T23:08:40.280795+00:00",
+      "details": {
+        "as_of": "2026-11-27T17:00:00+00:00",
+        "evaluated": 40,
+        "expected": 40,
+        "actions": {
+          "HOLD": 34,
+          "BUY": 6
+        }
+      },
+      "last_success": "2026-11-28T23:08:39.380283+00:00",
+      "last_success_key": "2026-11-27T17:00:00+00:00"
+    }
+  },
+  "calendar_errors": {},
+  "news_interval_minutes": 30,
+  "research_only": true
+}

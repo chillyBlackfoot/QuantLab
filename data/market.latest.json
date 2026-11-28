@@ -1,0 +1,445 @@
+{
+  "benchmark_ok": true,
+  "evaluated": 38,
+  "expected": 40,
+  "market_errors": {
+    "G1A.DE": "Missing 15m bars at requested cutoff: G1A.DE",
+    "QIA.DE": "Missing 15m bars at requested cutoff: QIA.DE"
+  },
+  "news_errors": {},
+  "report_errors": {},
+  "reports_saved": 0,
+  "companies": {
+    "ADS.DE": {
+      "price": 173.0,
+      "daily_return_pct": -0.4316546762589928,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": -1.2875961049395255,
+      "anomaly_score": 19.53,
+      "stabilization_score": 84.46,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "AIR.DE": {
+      "price": 195.63999938964844,
+      "daily_return_pct": 0.8869643342326357,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": 0.031022905552102964,
+      "anomaly_score": 11.48,
+      "stabilization_score": 59.79,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "ALV.DE": {
+      "price": 463.3999938964844,
+      "daily_return_pct": 0.8707009258039544,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": 0.014759497123421728,
+      "anomaly_score": 11.43,
+      "stabilization_score": 66.38,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "BAS.DE": {
+      "price": 50.59000015258789,
+      "daily_return_pct": 0.8974885688418202,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": 0.041547140161287466,
+      "anomaly_score": 12.03,
+      "stabilization_score": 84.68,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "BAYN.DE": {
+      "price": 52.70000076293945,
+      "daily_return_pct": -0.22718465084831155,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": -1.0831260795288442,
+      "anomaly_score": 15.88,
+      "stabilization_score": 72.6,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "BEI.DE": {
+      "price": 82.58000183105469,
+      "daily_return_pct": -1.1491489992241837,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": -2.005090427904716,
+      "anomaly_score": 31.86,
+      "stabilization_score": 52.17,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "BMW.DE": {
+      "price": 58.58000183105469,
+      "daily_return_pct": 1.4899525158760665,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": 0.6340110871955338,
+      "anomaly_score": 20.39,
+      "stabilization_score": 92.64,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "BNR.DE": {
+      "price": 56.5,
+      "daily_return_pct": -0.10608446222448238,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": -0.9620258909050151,
+      "anomaly_score": 13.67,
+      "stabilization_score": 72.18,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "CBK.DE": {
+      "price": 32.470001220703125,
+      "daily_return_pct": -2.49248659271347,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": -3.3484280213940023,
+      "anomaly_score": 83.05,
+      "stabilization_score": 13.29,
+      "triggered": true,
+      "triggers": [
+        "MARKET_DIVERGENCE",
+        "HIGH_TRADING_VOLUME"
+      ],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "CON.DE": {
+      "price": 70.37999725341797,
+      "daily_return_pct": 0.7155123349343635,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": -0.1404290937461692,
+      "anomaly_score": 9.42,
+      "stabilization_score": 82.9,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "DTG.DE": {
+      "price": 42.869998931884766,
+      "daily_return_pct": 1.7081788373454774,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": 0.8522374086649447,
+      "anomaly_score": 24.09,
+      "stabilization_score": 98.0,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "DBK.DE": {
+      "price": 30.3799991607666,
+      "daily_return_pct": 1.8950146456096404,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": 1.0390732169291077,
+      "anomaly_score": 25.99,
+      "stabilization_score": 62.64,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "DB1.DE": {
+      "price": 317.6000061035156,
+      "daily_return_pct": 0.12610147575382358,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": -0.7298399529267091,
+      "anomaly_score": 10.53,
+      "stabilization_score": 55.21,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "DTE.DE": {
+      "price": 27.299999237060547,
+      "daily_return_pct": 0.5524847905629306,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": -0.30345663811760204,
+      "anomaly_score": 7.75,
+      "stabilization_score": 54.34,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "DHL.DE": {
+      "price": 57.439998626708984,
+      "daily_return_pct": 0.8781173376521014,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": 0.022175908971568736,
+      "anomaly_score": 11.43,
+      "stabilization_score": 78.71,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "EOAN.DE": {
+      "price": 18.920000076293945,
+      "daily_return_pct": 0.31813077412866736,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": -0.5378106545518653,
+      "anomaly_score": 8.36,
+      "stabilization_score": 64.85,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "FRE.DE": {
+      "price": 52.9900016784668,
+      "daily_return_pct": 0.07554469301413312,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": -0.7803967356663996,
+      "anomaly_score": 11.35,
+      "stabilization_score": 36.3,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "FME.DE": {
+      "price": 38.40999984741211,
+      "daily_return_pct": -0.1819118910003776,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": -1.0378533196809103,
+      "anomaly_score": 15.02,
+      "stabilization_score": 24.26,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "HNR1.DE": {
+      "price": 294.79998779296875,
+      "daily_return_pct": -0.9408663484949431,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": -1.7968077771754758,
+      "anomaly_score": 28.46,
+      "stabilization_score": 21.95,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "HEI.DE": {
+      "price": 187.0500030517578,
+      "daily_return_pct": 0.6186171022220704,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": -0.23732432645846224,
+      "anomaly_score": 8.06,
+      "stabilization_score": 98.4,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "HEN3.DE": {
+      "price": 88.4000015258789,
+      "daily_return_pct": 0.0,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": -0.8559414286805327,
+      "anomaly_score": 12.42,
+      "stabilization_score": 63.53,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "HOT.DE": {
+      "price": 341.79998779296875,
+      "daily_return_pct": 1.7867779089078433,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": 0.9308364802273106,
+      "anomaly_score": 24.2,
+      "stabilization_score": 64.85,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "IFX.DE": {
+      "price": 43.685001373291016,
+      "daily_return_pct": 3.1401294898573004,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": 2.284188061176768,
+      "anomaly_score": 42.92,
+      "stabilization_score": 60.97,
+      "triggered": true,
+      "triggers": [
+        "LARGE_PRICE_MOVEMENT"
+      ],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "MBG.DE": {
+      "price": 38.96500015258789,
+      "daily_return_pct": 0.7107819478935407,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": -0.14515948078699203,
+      "anomaly_score": 9.77,
+      "stabilization_score": 79.44,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "MRK.DE": {
+      "price": 150.1999969482422,
+      "daily_return_pct": 0.6702413005724808,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": -0.18570012810805192,
+      "anomaly_score": 8.94,
+      "stabilization_score": 58.94,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "MTX.DE": {
+      "price": 352.20001220703125,
+      "daily_return_pct": 2.353968602104267,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": 1.4980271734237343,
+      "anomaly_score": 32.72,
+      "stabilization_score": 90.2,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "MUV2.DE": {
+      "price": 585.2000122070312,
+      "daily_return_pct": -0.6788866118683129,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": -1.5348280405488457,
+      "anomaly_score": 24.01,
+      "stabilization_score": 39.24,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "RHM.DE": {
+      "price": 794.0999755859375,
+      "daily_return_pct": 3.709019580272309,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": 2.8530781515917765,
+      "anomaly_score": 54.3,
+      "stabilization_score": 83.64,
+      "triggered": true,
+      "triggers": [
+        "LARGE_PRICE_MOVEMENT",
+        "MARKET_DIVERGENCE"
+      ],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "RWE.DE": {
+      "price": 57.29999923706055,
+      "daily_return_pct": 0.9513758483013943,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": 0.09543441962086163,
+      "anomaly_score": 12.55,
+      "stabilization_score": 51.64,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "SAP.DE": {
+      "price": 195.10000610351562,
+      "daily_return_pct": 0.4944919732591568,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": -0.3614494554213759,
+      "anomaly_score": 6.92,
+      "stabilization_score": 66.49,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "G24.DE": {
+      "price": 84.4000015258789,
+      "daily_return_pct": 1.5643839658585048,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": 0.7084425371779721,
+      "anomaly_score": 20.9,
+      "stabilization_score": 82.98,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "SIE.DE": {
+      "price": 252.8000030517578,
+      "daily_return_pct": 0.9988014260962842,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": 0.1428599974157515,
+      "anomaly_score": 13.01,
+      "stabilization_score": 54.73,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "ENR.DE": {
+      "price": 119.77999877929688,
+      "daily_return_pct": 2.376067332732372,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": 1.5201259040518391,
+      "anomaly_score": 32.17,
+      "stabilization_score": 66.35,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "SHL.DE": {
+      "price": 43.68000030517578,
+      "daily_return_pct": 0.3445934529872945,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": -0.5113479756932382,
+      "anomaly_score": 7.97,
+      "stabilization_score": 61.78,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "SY1.DE": {
+      "price": 97.0199966430664,
+      "daily_return_pct": -0.164646698504747,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": -1.0205881271852797,
+      "anomaly_score": 14.86,
+      "stabilization_score": 63.97,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "VOW3.DE": {
+      "price": 68.72000122070312,
+      "daily_return_pct": 0.7034047068580589,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": -0.1525367218224738,
+      "anomaly_score": 9.28,
+      "stabilization_score": 86.76,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "VNA.DE": {
+      "price": 17.780000686645508,
+      "daily_return_pct": 1.1664291027420022,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": 0.3104876740614695,
+      "anomaly_score": 16.4,
+      "stabilization_score": 79.57,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    },
+    "ZAL.DE": {
+      "price": 29.84000015258789,
+      "daily_return_pct": 1.7388347432951299,
+      "benchmark_return_pct": 0.8559414286805327,
+      "relative_return_pp": 0.8828933146145972,
+      "anomaly_score": 23.57,
+      "stabilization_score": 72.64,
+      "triggered": false,
+      "triggers": [],
+      "as_of": "2026-11-27T16:30:00+00:00"
+    }
+  },
+  "detected_events": 3,
+  "as_of": "2026-11-27T16:30:00+00:00",
+  "benchmark_price": 25431.349609375,
+  "generated_at": "2026-11-28T23:20:21.433382+00:00",
+  "mode": "live_market"
+}
