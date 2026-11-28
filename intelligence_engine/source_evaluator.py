@@ -8,6 +8,7 @@ from configs.news_profiles import (
     PUBLISHER_MAX_LENGTH
 )
 
+
 def identify_publisher(article):
 
     source = article.get("source") or ""
@@ -84,7 +85,6 @@ def evaluate_source(article):
         "source_type": source_type,
         "information_level": information_level,
         "independently_verified": False,
-        "ai_usage_status": "review_required"
     }
 
 if __name__ == "__main__":

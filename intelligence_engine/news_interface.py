@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from intelligence_engine.news_database import DATABASE_PATH
-
+import json
 
 def get_news_features(ticker, as_of, db_path=DATABASE_PATH):
 
@@ -42,6 +42,15 @@ def get_news_features(ticker, as_of, db_path=DATABASE_PATH):
     features = dict(row)
 
     features.pop("id", None)
+    for window in ("24h", "72h"):
+
+        key = f"term_counts_{window}"
+
+        features[key] = json.loads(
+            features.get(key) or "null"
+        )
+    features.pop("risk_score_24h", None)
+    features.pop("risk_score_72h", None)
 
     features["has_news_72h"] = (
         features["article_count_72h"] > 0

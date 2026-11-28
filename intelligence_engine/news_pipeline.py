@@ -20,6 +20,10 @@ from intelligence_engine.news_database import (
 )
 from configs.news_scoring import MIN_RELEVANCE_SCORE
 from configs.news_temporal import RECENT_DAYS
+from intelligence_engine.sentiment_analyzer import analyze_article_sentiment
+from tqdm import tqdm
+from intelligence_engine.text_features import build_term_counts
+
 def process_articles(articles, as_of=None, recent_days=RECENT_DAYS):
 
     as_of = as_of or datetime.now(timezone.utc)
@@ -108,6 +112,41 @@ def run_news_pipeline(tickers=None):
         all_news,
         as_of=as_of
     )
+    print("\n========== SENTIMENT ANALYSIS ==========")
+
+    processed_news = [
+        analyze_article_sentiment(article)
+        for article in tqdm(
+            processed_news,
+            desc="Analyzing sentiment",
+            unit="article"
+        )
+    ]
+    sentiment_overview = Counter(
+        article["sentiment_status"]
+        for article in processed_news
+    )
+
+    for status, count in sentiment_overview.items():
+        print(status, ":", count)
+
+    as_of = datetime.now(timezone.utc)
+
+    processed_news = [
+        calculate_priority_score(
+            classify_time(article, as_of=as_of)
+        )
+        for article in processed_news
+    ]
+    print("\n========== TEXT FEATURE EXTRACTION ==========")
+
+    for article in processed_news:
+
+        article["term_counts"] = build_term_counts(
+            [article]
+        )
+
+    print("Articles vectorized:", len(processed_news))
 
     relevant_news = select_relevant_articles(processed_news)
 

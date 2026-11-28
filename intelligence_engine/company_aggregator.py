@@ -7,6 +7,8 @@ from configs.news_temporal import (
     ARTICLE_WINDOW_24H,
     ARTICLE_WINDOW_72H
 )
+from intelligence_engine.sentiment_aggregator import aggregate_sentiment
+from intelligence_engine.text_features import aggregate_text_features
 
 def get_article_date(article):
 
@@ -119,6 +121,15 @@ def aggregate_company_news(articles, as_of=None, tickers=None):
         )
 
         results[ticker] = {
+            **aggregate_sentiment(
+                ticker,
+                articles_24h,
+                articles_72h
+            ),
+            **aggregate_text_features(
+                articles_24h,
+                articles_72h
+            ),
 
             "ticker": ticker,
             "company": WATCHLIST[ticker],
