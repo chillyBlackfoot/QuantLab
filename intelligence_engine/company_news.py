@@ -8,41 +8,16 @@ from configs.market import WATCHLIST
 from urllib.parse import quote
 from intelligence_engine.financial_analyzer import evaluate_economic_relevance
 from intelligence_engine.source_evaluator import evaluate_source
-
-COMPANY_NEWS_SOURCES = {
-    "Presseportal Wirtschaft":
-        "https://www.presseportal.de/rss/wirtschaft.rss2",
-
-    "Presseportal Finanzen":
-        "https://www.presseportal.de/rss/finanzen.rss2",
-
-    "wallstreetONLINE Unternehmen":
-        "https://www.wallstreet-online.de/rss/nachrichten-unternehmen.xml",
-
-    "wallstreetONLINE Aktien":
-        "https://www.wallstreet-online.de/rss/nachrichten-aktien-indizes.xml",
-
-    "wallstreetONLINE Ad-hoc":
-        "https://www.wallstreet-online.de/rss/nachrichten-ad-hocs.xml",
-    "FinanzNachrichten DAX":
-        "https://www.finanznachrichten.de/rss-germany-40-nachrichten-1",
-    "FinanzNachrichten Ad-hoc":
-        "https://www.finanznachrichten.de/rss-aktien-adhoc",
-}
-NEWSROOM_IDS = {
-    "Beiersdorf": 8057,
-    "Brenntag": 108645,
-    "Daimler Truck": 141448,
-    "Deutsche Börse": 31512,
-    "DHL Group": 30097,
-    "Fresenius": 9276,
-    "Fresenius Medical Care": 9281,
-    "GEA Group": 33230,
-    "Hannover Rück": 18276,
-    "Heidelberg Materials": 8044,
-    "Hochtief": 17053,
-    "Symrise": 179145
-}
+from configs.news_sources import (
+    COMPANY_NEWS_SOURCES,
+    NEWSROOM_IDS,
+    TARGETED_NEWS_SOURCES
+)
+from configs.news_sources import (
+    COMPANY_MAX_PER_SOURCE,
+    TARGETED_MAX_PER_SOURCE,
+    TARGETED_LOOKBACK_DAYS
+)
 def build_company_sources(tickers=None):
 
     if tickers is None:
@@ -78,17 +53,7 @@ def build_company_sources(tickers=None):
         sources[f"Presseportal {company}"] = url
 
     return sources
-TARGETED_NEWS_SOURCES = {
-    "MRK.DE": {
-        "Handelsblatt Google News Merck":
-            "https://news.google.com/rss/search?q=Merck+site:handelsblatt.com+when:30d&hl=de&gl=DE&ceid=DE:de"
-    },
 
-    "DTG.DE": {
-        "Handelsblatt Google News Daimler Truck":
-            "https://news.google.com/rss/search?q=%22Daimler+Truck%22+site:handelsblatt.com+when:30d&hl=de&gl=DE&ceid=DE:de"
-    }
-}
 def fetch_targeted_news(tickers=None):
 
     if tickers is None:
@@ -104,12 +69,12 @@ def fetch_targeted_news(tickers=None):
             continue
 
         fetched = fetch_news(
-            max_per_source=50,
+            max_per_source=TARGETED_MAX_PER_SOURCE,
             sources=sources
         )
 
         as_of = datetime.now(timezone.utc)
-        cutoff = as_of - timedelta(days=30)
+        cutoff = as_of - timedelta(days=TARGETED_LOOKBACK_DAYS)
 
         for article in fetched:
 
@@ -163,7 +128,7 @@ def fetch_targeted_news(tickers=None):
     return articles
 
 def fetch_company_news(
-    max_per_source=30,
+    max_per_source=COMPANY_MAX_PER_SOURCE,
     tickers=None
 ):
 

@@ -1,38 +1,12 @@
-SOURCE_PROFILES = {
-    "ECB": {
-        "score": 95,
-        "type": "institutional"
-    },
-    "Bundesbank": {
-        "score": 95,
-        "type": "institutional"
-    },
-    "Destatis": {
-        "score": 95,
-        "type": "official_statistics"
-    },
-    "Handelsblatt": {
-        "score": 85,
-        "type": "journalism"
-    },
-    "Tagesschau": {
-        "score": 85,
-        "type": "journalism"
-    },
-    "Börse Frankfurt": {
-        "score": 80,
-        "type": "market_reporting"
-    },
-    "Presseportal": {
-        "score": 65,
-        "type": "press_release"
-    },
-    "wallstreetONLINE": {
-        "score": 65,
-        "type": "financial_platform"
-    }
-}
-SOURCE_PROFILES["FinanzNachrichten"] = SOURCE_PROFILES["wallstreetONLINE"].copy()
+from configs.news_profiles import SOURCE_PROFILES
+from configs.news_scoring import (
+    REGULATORY_DISCLOSURE_SCORE,
+    UNKNOWN_SOURCE_SCORE
+)
+from configs.news_profiles import (
+    PUBLISHER_SEARCH_LENGTH,
+    PUBLISHER_MAX_LENGTH
+)
 
 def identify_publisher(article):
 
@@ -42,11 +16,11 @@ def identify_publisher(article):
 
     if source.startswith("Presseportal"):
 
-        if "(ots)" in summary[:250] and ":" in summary:
+        if "(ots)" in summary[:PUBLISHER_SEARCH_LENGTH] and ":" in summary:
 
             publisher = summary.split(":", 1)[0].strip()
 
-            if 0 < len(publisher) <= 120:
+            if 0 < len(publisher) <= PUBLISHER_MAX_LENGTH:
                 return publisher
 
         return "Unknown publisher"
@@ -64,6 +38,8 @@ def identify_publisher(article):
             return name
 
     return "Unknown publisher"
+
+
 def evaluate_source(article):
 
     source = article.get("source") or ""
@@ -73,7 +49,7 @@ def evaluate_source(article):
 
     publisher = identify_publisher(article)
 
-    score = 40
+    score = UNKNOWN_SOURCE_SCORE
     source_type = "unknown"
 
     for name, profile in SOURCE_PROFILES.items():
@@ -89,7 +65,7 @@ def evaluate_source(article):
         source.startswith("wallstreetONLINE")
         and title.lower().startswith("eqs-adhoc")
     ):
-        score = 90
+        score = REGULATORY_DISCLOSURE_SCORE
         source_type = "regulatory_disclosure"
 
     if content.strip():
@@ -110,6 +86,7 @@ def evaluate_source(article):
         "independently_verified": False,
         "ai_usage_status": "review_required"
     }
+
 if __name__ == "__main__":
 
     tests = [

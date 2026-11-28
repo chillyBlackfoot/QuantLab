@@ -1,255 +1,41 @@
 from intelligence_engine.relevance_filter import find_keywords
 import re
-
-HIGH_IMPACT_KEYWORDS = [
-    "Gewinnwarnung",
-    "Umsatzwarnung",
-    "Gewinnprognose",
-    "Umsatzprognose",
-    "Quartalszahlen",
-    "Geschäftszahlen",
-    "Jahresergebnis",
-    "Großauftrag",
-    "Übernahme",
-    "Fusion",
-    "Insolvenz",
-    "Stellenabbau",
-    "Rückruf",
-    "Rückrufe",
-    "Klage",
-    "Klimaklage",
-    "Gerichtsverfahren",
-    "Schadensersatz",
-    "Handelszölle",
-    "profit warning",
-    "earnings",
-    "acquisition",
-    "merger",
-    "lawsuit",
-    "bankruptcy",
-    "recall"
-    # Monetary policy
-    "Leitzinsentscheidung",
-    "Zinsentscheidung",
-    "Zinssenkung",
-    "Zinserhöhung",
-    "Leitzinssenkung",
-    "Leitzinserhöhung",
-    "geldpolitische Beschlüsse",
-    "monetary policy decisions",
-    "interest rate decision",
-    "rate cut",
-    "rate hike",
-    "quantitative easing",
-
-    # Macroeconomic risks
-    "Rezession",
-    "Stagflation",
-    "Finanzkrise",
-    "Bankenkrise",
-    "Schuldenkrise",
-    "Wirtschaftskrise",
-    "Handelskrieg",
-    "Strafzölle",
-    "recession",
-    "financial crisis",
-    "banking crisis",
-    "trade war",
-    "tariffs",
-    "Zinssenkungen",
-    "Zinserhöhungen",
-    "Zinsentscheidungen",
-    "Leitzinsentscheidungen",
-    "Gewinnwarnungen",
-    "Großaufträge",
-    "Übernahmen",
-    "Fusionen",
-    "Insolvenzen",
-    "Ergebnisprognose",
-    "Ergebnisausblick",
-    "Rekordergebnis",
-    "Jahresüberschuss",
-    "Gewinneinbruch",
-    "Akquisition",
-    "übernimmt",
-    "Dividendenkürzung",
-    "Kapitalerhöhung",
-    "Gewinnsteigerung",
-    "Gewinnwachstum",
-    "Gewinnrückgang",
-    "Gewinn steigt",
-    "Gewinn sinkt",
-    "Gewinn fällt",
-    "Umsatzziel",
-    "Gewinnziel",
-    "Prognose angehoben",
-    "Prognose gesenkt",
-    "Prognose erneut angehoben",
-    "Prognose erneut gesenkt",
-    "Prognose erhöht",
-    "Prognose gekürzt",
-    "profit growth",
-    "profit decline",
-    "raises guidance",
-    "cuts guidance",
-    "revenue target",
-]
-
-
-MEDIUM_IMPACT_KEYWORDS = [
-    "Investition",
-    "Investitionen",
-    "Produktionsausbau",
-    "Produktionsstopp",
-    "Batterietausch",
-    "Partnerschaft",
-    "Expansion",
-    "Restrukturierung",
-    "Marktanteil",
-    "Produktionskosten",
-    "Strategie",
-    "Auftrag",
-    "Aufträge",
-    "investment",
-    "expansion",
-    "partnership",
-    "restructuring",
-    "market share"
-    # Inflation
-    "Inflation",
-    "Inflationsrate",
-    "Teuerungsrate",
-    "Deflation",
-    "Verbraucherpreise",
-    "Erzeugerpreise",
-    "Kerninflation",
-    "inflation rate",
-    "consumer prices",
-    "producer prices",
-
-    # Economic growth
-    "Bruttoinlandsprodukt",
-    "BIP",
-    "Wirtschaftswachstum",
-    "Konjunktur",
-    "Konjunkturprognose",
-    "Wachstumsprognose",
-    "Industrieproduktion",
-    "Auftragseingänge",
-    "GDP",
-    "economic growth",
-    "economic outlook",
-    "industrial production",
-
-    # Labour market
-    "Arbeitslosenquote",
-    "Arbeitslosigkeit",
-    "Beschäftigung",
-    "Lohnentwicklung",
-    "unemployment",
-    "employment",
-    "wage growth",
-
-    # Economic indicators
-    "Geschäftsklimaindex",
-    "Einkaufsmanagerindex",
-    "Verbrauchervertrauen",
-    "Konsumklima",
-    "PMI",
-    "consumer confidence",
-
-    # Financial markets
-    "Wechselkurs",
-    "Anleiherenditen",
-    "Ölpreis",
-    "Gaspreis",
-    "Rohstoffpreise",
-    "exchange rate",
-    "bond yields",
-    "oil prices",
-    "Ölpreise",
-    "Gaspreise",
-    "Wechselkurse",
-    "Anleiherendite",
-    "Rohstoffpreis",
-    "Energiepreise",
-    "Energiepreis",
-    "Kooperation",
-    "kooperieren",
-    "strategische Zusammenarbeit",
-    "Schutzplattform",
-    "Dividende",
-    "Rekordmonat",
-    "Produktionskapazität",
-    "Kapazitätserweiterung",
-]
-
-
-LOW_IMPACT_KEYWORDS = [
-    "Golf",
-    "Golfturnier",
-    "PGA",
-    "Championship",
-    "Sportveranstaltung",
-    "Spendenaktion",
-    "Charity",
-    "Auszeichnung",
-    "Partnerauszeichnung",
-    "Zertifizierung",
-    "Premium-Zertifizierung",
-    "Jubiläum",
-    "award",
-    "tournament"
-
-]
+from configs.news_keywords import (
+    HIGH_IMPACT_KEYWORDS,
+    MEDIUM_IMPACT_KEYWORDS,
+    LOW_IMPACT_KEYWORDS,
+    FINANCIAL_PATTERNS,
+    LOCAL_NETWORK_PATTERN,
+    LOCAL_ANNOUNCEMENT_PATTERNS
+)
+from configs.news_scoring import ECONOMIC_SCORES
 def is_local_announcement(article):
 
     title = article.get("title") or ""
     source = article.get("source") or ""
 
-    if not (
-        "telekom" in title.lower()
-        or "presseportal deutsche telekom" in source.lower()
+    if (
+        "telekom" not in title.lower()
+        and "presseportal deutsche telekom" not in source.lower()
     ):
         return False
 
-    network = re.search(
-        r"\b(?:glasfaser\w*|mobilfunk\w*)\b",
+    if not re.search(
+        LOCAL_NETWORK_PATTERN,
         title,
         re.IGNORECASE
-    )
-
-    if not network:
+    ):
         return False
-
-    local_patterns = [
-        r"\binfomobil\b",
-        r"\bspatenstich\b",
-        r"\b(?:verbessert|erweitert|startet)\b.*\b(?:in|im)\b",
-        r"\bglasfaser für\b"
-    ]
 
     return any(
         re.search(pattern, title, re.IGNORECASE)
-        for pattern in local_patterns
+        for pattern in LOCAL_ANNOUNCEMENT_PATTERNS
     )
 def find_financial_patterns(text):
 
-    patterns = {
-        "profit_change":
-            r"\b(?:Gewinn|Verlust|Jahresüberschuss|EBIT|EBITDA)\b"
-            r"(?:[ \t]+[\w-]+){0,8}[ \t]+"
-            r"(?:steigt|sinkt|fällt|wächst|schrumpft|klettert|sackt)\b",
-
-        "revenue_change":
-            r"\bUmsatz\b"
-            r"(?:[ \t]+[\w-]+){0,8}[ \t]+"
-            r"(?:steigt|sinkt|fällt|wächst|schrumpft|klettert)\b"
-    }
-
     matches = []
 
-    for name, pattern in patterns.items():
+    for name, pattern in FINANCIAL_PATTERNS.items():
 
         if re.search(pattern, text, re.IGNORECASE):
             matches.append(name)
@@ -264,13 +50,13 @@ def evaluate_economic_relevance(article):
     text = " ".join([title, summary, content])
 
     high_title = (
-            find_keywords(title, HIGH_IMPACT_KEYWORDS)
-            + find_financial_patterns(title)
+        find_keywords(title, HIGH_IMPACT_KEYWORDS)
+        + find_financial_patterns(title)
     )
 
     high_text = (
-            find_keywords(text, HIGH_IMPACT_KEYWORDS)
-            + find_financial_patterns(text)
+        find_keywords(text, HIGH_IMPACT_KEYWORDS)
+        + find_financial_patterns(text)
     )
 
     medium_title = find_keywords(
@@ -290,35 +76,35 @@ def evaluate_economic_relevance(article):
     )
 
     if high_title:
-        score = 95
+        score = ECONOMIC_SCORES["high_title"]
         category = "high"
 
     elif is_local_announcement(article):
-        score = 20
+        score = ECONOMIC_SCORES["local_announcement"]
         category = "low"
 
     elif medium_title:
-        score = 75
+        score = ECONOMIC_SCORES["medium_title"]
         category = "medium"
 
     elif low_title:
-        score = 20
+        score = ECONOMIC_SCORES["low"]
         category = "low"
 
     elif high_text:
-        score = 80
+        score = ECONOMIC_SCORES["high_text"]
         category = "high"
 
     elif medium_text:
-        score = 60
+        score = ECONOMIC_SCORES["medium_text"]
         category = "medium"
 
     elif low_text:
-        score = 20
+        score = ECONOMIC_SCORES["low"]
         category = "low"
 
     else:
-        score = 40
+        score = ECONOMIC_SCORES["unclear"]
         category = "unclear"
 
     return {

@@ -18,8 +18,9 @@ from intelligence_engine.news_database import (
     load_news_history,
     create_article_key
 )
-
-def process_articles(articles, as_of=None, recent_days=7):
+from configs.news_scoring import MIN_RELEVANCE_SCORE
+from configs.news_temporal import RECENT_DAYS
+def process_articles(articles, as_of=None, recent_days=RECENT_DAYS):
 
     as_of = as_of or datetime.now(timezone.utc)
 
@@ -46,7 +47,7 @@ def process_articles(articles, as_of=None, recent_days=7):
         processed_articles.append(classified)
 
     return processed_articles
-def select_relevant_articles(articles, min_score=70):
+def select_relevant_articles(articles, min_score=MIN_RELEVANCE_SCORE):
 
     relevant_articles = []
 

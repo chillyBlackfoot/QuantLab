@@ -3,38 +3,8 @@ import re
 from datetime import date, datetime, timedelta
 from calendar import monthrange
 
+from configs.news_temporal import MONTHS, NUMBERS
 
-MONTHS = {
-    "januar": 1,
-    "februar": 2,
-    "märz": 3,
-    "april": 4,
-    "mai": 5,
-    "juni": 6,
-    "juli": 7,
-    "august": 8,
-    "september": 9,
-    "oktober": 10,
-    "november": 11,
-    "dezember": 12
-}
-
-NUMBERS = {
-    "einem": 1,
-    "ein": 1,
-    "eins": 1,
-    "zwei": 2,
-    "drei": 3,
-    "vier": 4,
-    "fünf": 5,
-    "sechs": 6,
-    "sieben": 7,
-    "acht": 8,
-    "neun": 9,
-    "zehn": 10,
-    "elf": 11,
-    "zwölf": 12
-}
 def add_months(day, months):
 
     month_index = day.month - 1 + months

@@ -5,35 +5,9 @@ import feedparser
 from pypdf import PdfReader
 from io import BytesIO
 from urllib.parse import urlparse, urljoin
+from configs.news_sources import NEWS_SOURCES, EXTERNAL_SOURCES
+from configs.news_sources import GENERAL_MAX_PER_SOURCE
 
-NEWS_SOURCES = {
-    "ECB":
-        "https://www.ecb.europa.eu/rss/press.html",
-
-    "Bundesbank":
-        "https://www.bundesbank.de/service/rss/de/633286/feed.rss",
-
-    "Destatis":
-        "https://www.destatis.de/SiteGlobals/Functions/RSSFeed/DE/RSSNewsfeed/Aktuell.xml",
-
-    "Börse Frankfurt":
-        "https://api.boerse-frankfurt.de/v1/feeds/news.rss",
-
-    "Handelsblatt Unternehmen":
-        "https://feeds.cms.handelsblatt.com/unternehmen",
-
-    "Handelsblatt Marktberichte":
-        "https://feeds.cms.handelsblatt.com/marktberichte",
-
-    "Tagesschau Wirtschaft":
-        "https://www.tagesschau.de/wirtschaft/index~rss2.xml"
-}
-
-
-EXTERNAL_SOURCES = {
-    "FAZ": "https://www.faz.net/aktuell/finanzen/",
-    "EQS": "https://www.eqs-news.com/de/"
-}
 
 def clean_text(text):
 
@@ -203,7 +177,7 @@ def fetch_article_content(url):
 
 
 
-def fetch_news(max_per_source=20, sources=None):
+def fetch_news(max_per_source=GENERAL_MAX_PER_SOURCE, sources=None):
 
     if sources is None:
         sources = NEWS_SOURCES

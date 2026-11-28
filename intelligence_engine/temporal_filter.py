@@ -3,9 +3,9 @@ import re
 
 from datetime import datetime, timezone
 from intelligence_engine.date_parser import extract_date_references
+from configs.news_temporal import RECENT_DAYS
 
-
-def classify_time(article, as_of=None, recent_days=7):
+def classify_time(article, as_of=None, recent_days=RECENT_DAYS):
 
     as_of = as_of or datetime.now(timezone.utc)
 
