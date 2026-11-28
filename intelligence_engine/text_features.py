@@ -90,9 +90,16 @@ def aggregate_term_counts(articles):
         article_counts = article.get("term_counts")
 
         if article_counts is None:
+
             article_counts = build_term_counts([article])
 
-        counts.update(article_counts)
+        filtered_counts = {
+            term: count
+            for term, count in article_counts.items()
+            if term not in STOPWORDS
+        }
+
+        counts.update(filtered_counts)
 
     return dict(counts)
 
