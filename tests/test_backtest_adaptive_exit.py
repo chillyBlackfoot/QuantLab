@@ -15,16 +15,16 @@ def positive():
 
 def test_target_not_forced_exit():
     s=state(); assert review_position(s,110,2,None,'adaptive') is None
-    assert s.stop==pytest.approx(101.2)
+    assert s.stop==pytest.approx(103.4)
     assert review_position(s,140,3,None,'adaptive') is None
-    assert s.stop==pytest.approx(128.8)
+    assert s.stop==pytest.approx(131.6)
 
 
 def test_trailing_confirm_and_monotonic():
     s=state();review_position(s,140,3,None,'trailing')
     assert review_position(s,128,5,None,'trailing') is None
     assert review_position(s,127,6,None,'trailing')=='confirmed_trailing_stop'
-    assert s.stop==pytest.approx(128.8)
+    assert s.stop==pytest.approx(131.6)
 
 
 def test_missing_session_resets_confirmation():
@@ -92,3 +92,75 @@ def test_next_open_retry_and_attribution(monkeypatch):
     assert r['strategies']['decision_v2']['executed_exit_hard_loss_limit']==1
     assert sum(x['count'] for x in r['decision_attribution'])==2
     assert r['strategies']['decision_v2']['return_pct']==pytest.approx(-20)
+
+
+def test_v2_tighter_cap_and_renewal_gate():
+    assert review_position(state(),90,2,positive(),'adaptive')=='hard_loss_limit'
+    s=state(expiry=20)
+    assert review_position(s,94,20,positive(),'renewal') is None
+    assert s.renewals==0 and s.plan['expires_index']==20
+    assert review_position(s,94,25,positive(),'renewal')=='thesis_expired_without_renewal'
+    s=state(expiry=20)
+    assert review_position(s,95,20,positive(),'renewal') is None
+    assert s.renewals==1
+
+
+def test_legacy_parameters_remain_reproducible():
+    s=state()
+    old=dict(hard_stop_pct=25,activation_pct=10,trail_distance_pct=8,renewal_max_loss_pct=None)
+    assert review_position(s,110,2,None,'adaptive',**old) is None
+    assert s.stop==pytest.approx(101.2)
+    s=state(expiry=20)
+    assert review_position(s,92,20,positive(),'renewal',**old) is None
+    assert s.renewals==1
+
+
+def _price_path(dates,closes,opens):
+    import pandas as pd
+    rows=[dict(day=i,date=str(d.date()),price=c,stock=100*(c/closes[0]-1),dax=0.)
+          for i,(d,c) in enumerate(zip(dates,closes))]
+    return rows,pd.DataFrame({'open':opens,'close':closes},index=dates)
+
+
+def test_bayer_regression_next_open_not_signal_close():
+    import pandas as pd
+    from dashboard.exit_review import first_exit
+    # Observed Bayer raw prices from the 27 Jan 2026 signal window. No future
+    # close is used to compute a trailing level or to decide earlier exits.
+    dates=pd.bdate_range('2026-01-27','2026-02-20')
+    closes=[46.735,45.19,44.015,44.56,45.005,45.27,45.15,44.815,45.8,46.28,
+            46.17,46.125,45.69,45.985,45.94,49.315,45.81,45.575,43.68]
+    opens=[46.31,46.10,45.14,43.8,44.165,45.1,44.93,45.36,45.9,45.715,
+           46.07,45.84,46.48,45.3,45.58,45.9,48.61,45.8,45.18]
+    rows,stock=_price_path(dates,closes,opens)
+    initial=positive();initial['action']='BUY'
+    r,status=first_exit(rows,stock,lambda _: {'action':'HOLD'},initial_decision=initial,policy='adaptive')
+    assert r['date']=='2026-02-19' and r['rule']=='confirmed_trailing_stop'
+    assert r['peak']==pytest.approx(49.315) and r['stop']==pytest.approx(46.3561)
+    assert r['execution_date']=='2026-02-20' and r['execution_price']==pytest.approx(45.18)
+    assert r['net_return_pct']==pytest.approx(-2.19147,abs=.0001)
+    # A shorter reveal cannot show the following opening price.
+    limited,_=first_exit(rows[:-1],stock,lambda _: {'action':'HOLD'},initial_decision=initial,policy='adaptive')
+    assert 'execution_price' not in limited
+
+
+def test_missing_forecasts_cannot_disable_price_safeguards():
+    import pandas as pd
+    from dashboard.exit_review import first_exit
+    dates=pd.bdate_range('2026-06-01',periods=4)
+    rows,stock=_price_path(dates,[100,96,89,91],[100,100,95,88])
+    r,status=first_exit(rows,stock,lambda _: None,policy='risk')
+    assert r['day']==2 and r['rule']=='hard_loss_limit'
+    assert len(r['missing_forecast_dates'])==2 and 'Incomplete ML coverage' in status
+    assert r['execution_price']==88
+    r,status=first_exit(rows[:2],stock,lambda _: None,policy='risk')
+    assert r is None and 'incomplete' in status
+
+
+def test_backtest_cli_uses_shared_defaults_and_explicit_old_rules():
+    import argparse
+    p=argparse.ArgumentParser();replay_module.add_exit_arguments(p)
+    args=replay_module.exit_arguments(p.parse_args([]))
+    assert args==dict(hard_stop_pct=10.,grace_sessions=5,activation_pct=5.,trail_distance_pct=6.,renewal_max_loss_pct=5.)
+    args=replay_module.exit_arguments(p.parse_args(['--hard-stop-pct','25','--activation-pct','10','--trail-distance-pct','8','--unrestricted-renewal']))
+    assert args['hard_stop_pct']==25 and args['renewal_max_loss_pct'] is None

@@ -7,7 +7,8 @@ from pathlib import Path
 import pandas as pd
 from core.decision_ai_v2 import decide, load_forecasts, load_quality, stamp, SOURCES
 from core.critical_events import build_event_index, MarketReaction, apply_events
-from demo.backtest_adaptive_exit import replay, read_prices, day_of, EXIT_POLICIES
+from demo.backtest_adaptive_exit import replay, read_prices, day_of, EXIT_POLICIES, add_exit_arguments, exit_arguments
+from configs import profit_protection as profit_cfg
 
 
 def compare(prices, forecasts, quality, articles, tickers, *, modes=('guard','experimental'), **kwargs):
@@ -43,10 +44,10 @@ def main():
     p.add_argument('--news',default='data/ml/articles.enriched.jsonl');p.add_argument('--output')
     p.add_argument('--mode',choices=('all','guard','experimental'),default='all')
     p.add_argument('--exit-policy',choices=EXIT_POLICIES,default='risk')
-    p.add_argument('--capital',type=float,default=40000.);p.add_argument('--cost-bps',type=float,default=10.)
-    p.add_argument('--hard-stop-pct',type=float,default=25.);p.add_argument('--grace-sessions',type=int,default=5)
+    p.add_argument('--capital',type=float,default=40000.);p.add_argument('--cost-bps',type=float,default=profit_cfg.V2_COST_BPS_PER_SIDE)
+    add_exit_arguments(p)
     p.add_argument('--start',type=date.fromisoformat);p.add_argument('--end',type=date.fromisoformat)
-    a=p.parse_args();root=Path(a.run_dir);out=Path(a.output or root/f'backtest-critical-{a.exit_policy}');out.mkdir(parents=True,exist_ok=True)
+    a=p.parse_args();root=Path(a.run_dir);out=Path(a.output or root/f'backtest-critical-safeguards-v2-{a.exit_policy}');out.mkdir(parents=True,exist_ok=True)
     meta=json.loads((root/'metadata.json').read_text(encoding='utf-8'))
     f=load_forecasts(root/'forecasts.csv',require_base_rates=True);q=load_quality(root/'selected_models.csv')
     if min(at for _,at in f)<stamp(meta['test_start']): raise ValueError('Forecast before test boundary')
@@ -56,7 +57,7 @@ def main():
     from ml_engine.dataset import read_articles
     from configs.market import WATCHLIST
     modes=('guard','experimental') if a.mode=='all' else (a.mode,)
-    results,audits,diag,index=compare(read_prices(a.prices),f,q,read_articles(a.news),list(WATCHLIST),modes=modes,capital=a.capital,cost_bps=a.cost_bps,start=a.start,end=a.end,exit_policy=a.exit_policy,hard_stop_pct=a.hard_stop_pct,grace_sessions=a.grace_sessions)
+    results,audits,diag,index=compare(read_prices(a.prices),f,q,read_articles(a.news),list(WATCHLIST),modes=modes,capital=a.capital,cost_bps=a.cost_bps,start=a.start,end=a.end,exit_policy=a.exit_policy,**exit_arguments(a))
     baseline=results['baseline'][0]['strategies']['decision_v2']['return_pct']
     summary={'research_only':True,'price_basis':meta['price_basis'],'price_metadata_verified':price_meta.exists(),'test_start':meta['test_start'],'exit_policy':a.exit_policy,'event_index_diagnostics':diag,'variants':{},'limitations':['Same previously inspected holdout; no independent strategy validation','Reconstructed archive availability and headline-only event matching; not verified event truth','Source score is not independent verification; surprise only a textual marker','Observed market reaction is close-to-close proxy, not causality or intraday execution','Raw prices may include corporate actions and omit dividends','Current universe; fixed equal cash sleeves; no leverage or shorting','Critical event signals are emitted once per article ID and exact normalized title, not semantic event deduplication','Event overlay is heuristic, not an ML probability or calibrated trading advantage']}
     for mode,(report,curves,trades,closed) in results.items():

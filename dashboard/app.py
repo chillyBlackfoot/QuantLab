@@ -383,6 +383,8 @@ def show_article(a):
 def model_notice(snapshot, mode):
     if not snapshot: st.info('No saved model signals for this date.');return
     if mode=='live':
+        from configs.preferred_strategy import STRATEGY_ID
+        if snapshot.get('preferred_strategy',{}).get('strategy_id')!=STRATEGY_ID: st.warning('Saved signals use an older strategy. Refresh live inference before using them.')
         try:
             from ml_engine.live_v2 import latest_cutoff
             if aware(snapshot['as_of']) != aware(latest_cutoff(pd.Timestamp.now(tz='UTC'))): st.warning('Saved signals are out of date. Update live data.')
@@ -515,7 +517,8 @@ def selected_metrics():
 
 def prediction(r,snapshot):
     compact_signal(r)
-    sources=r.get('signals',{})
+    sources=r.get('reference_signals') or r.get('signals',{})
+    st.caption('Market AI V2 drives the decision; News and Combined models are comparison-only.')
     with st.expander('Compare the three models',expanded=True):
         for key,name in [('market','Market'),('news','News'),('combined','Combined')]:
             model=sources.get(key) or {}
@@ -644,10 +647,11 @@ def event_page(mode,reports,events,snapshot):
     if reference is not None:st.caption('Price at detection: '+fmt(reference,' €'))
     if mode=='replay' and not st.checkbox('Reveal what happened next',key='reveal_replay_outcomes'):return
     horizon=st.radio('Time after signal',[3,20,60],format_func=lambda h:f'{h} trading days',horizontal=True,key='simple_event_horizon')
-    policy='risk'
+    policy='adaptive'
     if mode=='replay' and action=='BUY' and r.get('origin')=='daily_research':
-        policy=st.radio('Exit review',['renewal','risk','trailing','adaptive'],format_func=lambda x:{'renewal':'Thesis review','risk':'Risk limit','trailing':'Profit protection','adaptive':'Combined safeguards'}[x],horizontal=True,key='simple_event_exit_policy')
-        st.caption({'renewal':'Reassess at the original forecast horizon; exit if positive evidence does not renew within five sessions. No fixed loss cap in this policy.','risk':'Existing SELL signals or the 25% close-based loss limit.','trailing':'Protect gains using the existing confirmed trailing stop.','adaptive':'Combines risk limit, trailing stop and thesis renewal.'}[policy])
+        from configs import profit_protection as exit_cfg
+        policy=st.radio('Exit review',['adaptive','renewal','risk','trailing'],format_func=lambda x:{'renewal':'Thesis review','risk':'Risk limit','trailing':'Profit protection','adaptive':'Combined safeguards'}[x],horizontal=True,key='simple_event_exit_policy')
+        st.caption({'renewal':'Reassess at the original forecast horizon without grace sessions. No fixed loss cap in this comparison policy.','risk':'Existing SELL signals or the 12% close-based loss limit.','trailing':'Protect gains using the existing confirmed trailing stop.','adaptive':'Preferred: 12% loss limit, trailing stop and immediate thesis renewal.'}[policy])
     stock=report_history(r,r['ticker'],True);dax=report_history(r,BENCHMARK,True)
     try:rows,status=S.outcome_path(r,stock,dax,horizon=horizon)
     except Exception as exc:rows,status=[],str(exc)
@@ -680,10 +684,14 @@ def event_page(mode,reports,events,snapshot):
             if exit_signal.get('entry_price') and exit_signal.get('price'):
                 st.caption('Price change from hypothetical next-open entry to SELL signal close: '+fmt((exit_signal['price']/exit_signal['entry_price']-1)*100,'%',signed=True)+'. Not an executed return.')
             st.caption('Signal at the close, not an executed sale. The chart continues to show market performance after the exit.')
-            if exit_status and 'archive unavailable' in exit_status:st.caption(exit_status)
+            if exit_signal.get('execution_price') is not None:
+                st.metric('Simulated exit return (net)',fmt(exit_signal['net_return_pct'],'%',signed=True))
+                st.caption(f"Next available opening price: {fmt(exit_signal['execution_price'],' €')} on {exit_signal['execution_date']} · {exit_signal['cost_bps_per_side']:g} bps cost per side · hypothetical, not an actual trade.")
+            else:st.caption('No subsequent opening price inside the revealed window; simulated execution is pending.')
+            if exit_status and ('archive unavailable' in exit_status or 'Incomplete ML coverage' in exit_status):st.caption(exit_status)
         elif exit_status:st.caption(exit_status)
         if mode=='replay' and action=='BUY' and r.get('origin')=='daily_research':
-            st.caption('Existing V2 + Critical Event Guard · '+({'risk':'risk-limit policy','trailing':'profit-protection policy','renewal':'thesis-renewal policy','adaptive':'combined adaptive policy'}[policy])+' · hypothetical next-session opening entry. Historical review only.')
+            st.caption('Market AI V2 + News Guard · '+({'risk':'risk-limit policy','trailing':'profit-protection policy','renewal':'thesis-renewal policy','adaptive':'combined adaptive policy'}[policy])+' · hypothetical next-session opening entry. Historical review only.')
         st.caption('0% = price when signal appeared. Above zero: price rose. Below zero: price fell. Direction alone does not prove the forecast target was reached.')
         if action=='BUY':st.write('**Market direction:** '+('Rose after the BUY signal.' if last['stock']>0 else 'Fell after the BUY signal.' if last['stock']<0 else 'Unchanged.'))
         elif action=='SELL' or held=='SELL':st.write('**Market direction:** '+('Fell after the exit signal.' if last['stock']<0 else 'Rose after the exit signal.' if last['stock']>0 else 'Unchanged.'))
@@ -723,23 +731,8 @@ def dev_page(mode,reports,snapshot,news_at,errors):
             ticker=st.selectbox('Decision trace',list(WATCHLIST),format_func=company,key='dev_trace');r=next((r for r in snapshot['companies'] if r['ticker']==ticker),None)
             if r: st.json(r,expanded=False)
     with t3:
-        st.caption('Stored exploratory historical backtests; not a live portfolio. Same inspected holdout; raw prices and reconstructed archive limitations.')
-        # Show only the implemented reference strategy and risk protection comparison.
-        rows=[]
-        for path,name in [('backtest','V2 original'),('backtest-adaptive-risk','Risk protection')]:
-            p=RUN/path/'summary.json'
-            if not p.is_file():continue
-            try:
-                x=json.loads(p.read_text(encoding='utf-8'))
-                for k,v in x.get('strategies',{}).items():
-                    if k in ('decision_v2','market_ai','combined_ai','buy_hold','dax'): rows.append({'Run':name,'Strategy':k,'Return %':v.get('return_pct'),'Max drawdown %':v.get('max_drawdown_pct'),'Exposure %':v.get('average_exposure_pct'),'Start':x.get('start'),'End':x.get('end')})
-            except (OSError,ValueError,TypeError): continue
-        dataframe(rows)
-        p=RUN/'backtest-critical-risk'/'summary.json'
-        if p.is_file():
-            with st.expander('Critical Event Guard research comparison'):
-                try: st.json(json.loads(p.read_text(encoding='utf-8')),expanded=False)
-                except (OSError,ValueError): st.caption('Invalid saved summary.')
+        from dashboard.historical_evaluation import render
+        render(RUN, earlier_runs=(('backtest', 'V2 original'), ('backtest-adaptive-risk', 'Earlier risk protection'), ('backtest-safeguards-v2-adaptive', 'Combined safeguards V2'), ('backtest-safeguards-v2-risk', 'Risk limit V2')))
 
 
 def change_context():

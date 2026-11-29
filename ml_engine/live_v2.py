@@ -14,6 +14,8 @@ import numpy as np
 import pandas as pd
 from core.decision_ai_v2 import COLUMNS, HORIZONS, SOURCES, decide, load_quality, load_forecasts, stamp
 from core.critical_events import build_event_index, apply_events
+from core.preferred_strategy import preferred_decision
+from configs.preferred_strategy import settings as preferred_settings
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RUN = ROOT / 'data/ml/v2-temporal'
@@ -184,18 +186,19 @@ def build_snapshot(forecasts,quality,at,watchlist,*,mode,articles=(),counts=None
     companies=[]
     for ticker,name in watchlist.items():
         events=event_index.get((ticker,at),[])
-        entry=apply_events(decide(ticker,at,forecasts,quality,in_position=False),events,in_position=False,mode='guard')
-        held=apply_events(decide(ticker,at,forecasts,quality,in_position=True),events,in_position=True,mode='guard')
+        entry=preferred_decision(ticker,at,forecasts,quality,in_position=False,events=events)
+        reference=decide(ticker,at,forecasts,quality,in_position=False)
+        held=preferred_decision(ticker,at,forecasts,quality,in_position=True,events=events)
         available='market' in forecasts.get((ticker,at),{})
         # A missing daily bar is not an affirmative recommendation.
-        companies.append({**entry,'name':name,'market_status':'evaluated' if available else 'unavailable',
+        companies.append({**entry,'reference_signals':reference['signals'],'name':name,'market_status':'evaluated' if available else 'unavailable',
             'market_error':(errors.get(ticker) or 'No complete feature window at cutoff') if not available else None,'price':prices.get(ticker),'news_count_90d':counts.get(ticker),
             'if_held_action':held['action'] if available else None,'if_held_reason':held['reason'] if available else None,
             'action':entry['action'] if available else 'UNAVAILABLE',
             'reason':entry['reason'] if available else 'No complete market features for this decision cutoff'})
     return {'schema_version':1,'mode':mode,'as_of':at.isoformat(),'generated_at':datetime.now(timezone.utc).isoformat(),
         'research_only':True,'decision_frequency':'daily_completed_session','price_basis':'raw','news_status':news_status,
-        'event_mode':'guard','event_diagnostics':event_diagnostics or {},'companies':companies,
+        'preferred_strategy':preferred_settings(),'event_mode':'guard','event_diagnostics':event_diagnostics or {},'companies':companies,
         'actions':dict(Counter(c['action'] for c in companies))}
 
 
@@ -217,7 +220,7 @@ def main():
         at=max(key[1] for key in f)
         from ml_engine.dataset import read_articles
         articles=read_articles(a.archive) if a.archive.is_file() else []
-        events,diag=current_events(articles,at)
+        events,diag=build_event_index(articles, sorted({key[1] for key in f}))
         # Replays deliberately never overwrite a live snapshot unless explicitly requested.
         output=a.output or a.run_dir/'replay.latest.json'
         counts={}; close={}

@@ -19,14 +19,18 @@ def replay_dates(path):
 
 def replay_snapshot(run, at, prices, articles, watchlist):
     """Reuse Decision AI and event guard, exactly as the saved V2 replay CLI."""
-    from ml_engine.live_v2 import build_snapshot, current_events
+    from ml_engine.live_v2 import build_snapshot
+    from core.critical_events import build_event_index
     from core.decision_ai_v2 import load_quality, load_forecasts, stamp
     at=stamp(at); run=Path(run)
     with TemporaryDirectory() as tmp:
         path=Path(tmp)/'session.csv'
         first=True
+        cutoffs=set()
         for chunk in pd.read_csv(run/'forecasts.csv',chunksize=20000,dtype=str,keep_default_na=False):
-            selected=chunk.loc[pd.to_datetime(chunk.as_of,utc=True)==pd.Timestamp(at)]
+            times=pd.to_datetime(chunk.as_of,utc=True)
+            cutoffs.update(t.to_pydatetime() for t in times.unique() if t<=pd.Timestamp(at))
+            selected=chunk.loc[times==pd.Timestamp(at)]
             if not selected.empty:
                 selected.to_csv(path,index=False,mode='w' if first else 'a',header=first);first=False
         if first: raise ValueError('No saved forecasts for this session')
@@ -40,7 +44,7 @@ def replay_snapshot(run, at, prices, articles, watchlist):
             if p is not None and p>0: close[r.ticker]=p
     # Even the event audit excludes article versions not available at this replay cutoff.
     articles=[a for a in articles if (v:=aware(a.get('available_at'))) is not None and (pub:=aware(a.get('published_at'))) is not None and pub<=v<=pd.Timestamp(at)]
-    events,diag=current_events(articles,at)
+    events,diag=build_event_index(articles,cutoffs)
     counts={}
     if articles:
         from ml_engine.features import news_features_v2

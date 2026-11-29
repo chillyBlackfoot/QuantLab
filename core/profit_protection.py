@@ -45,18 +45,21 @@ def negative_news(report, previous_cutoff, as_of):
 
 
 def review_profit(entry, close, *, peak=None, stop=None, streak=0, consecutive=True,
-                  report=None, previous_cutoff=None, as_of=None):
+                  report=None, previous_cutoff=None, as_of=None,
+                  activation_pct=None, trail_distance_pct=None):
     # Called once per completed session, after entry execution.
     if not all(isfinite(x) and x > 0 for x in (entry, close)):
         raise ValueError('Invalid price')
-    if not (0 < cfg.NEWS_TRAIL_DISTANCE_PCT <= cfg.TRAIL_DISTANCE_PCT < 100
-            and cfg.ACTIVATION_PCT > 0 and cfg.CONFIRM_SESSIONS >= 1):
+    activation_pct = cfg.ACTIVATION_PCT if activation_pct is None else activation_pct
+    trail_distance_pct = cfg.TRAIL_DISTANCE_PCT if trail_distance_pct is None else trail_distance_pct
+    if not (0 < cfg.NEWS_TRAIL_DISTANCE_PCT <= trail_distance_pct < 100
+            and activation_pct > 0 and cfg.CONFIRM_SESSIONS >= 1):
         raise ValueError('Invalid profit protection configuration')
     peak = max(entry, close, peak if peak is not None else entry)
     adverse = negative_news(report, previous_cutoff, as_of) if previous_cutoff and as_of else False
-    active = stop is not None or peak >= entry * (1 + cfg.ACTIVATION_PCT / 100) - 1e-10
+    active = stop is not None or peak >= entry * (1 + activation_pct / 100) - 1e-10
     if active:
-        distance = cfg.NEWS_TRAIL_DISTANCE_PCT if adverse else cfg.TRAIL_DISTANCE_PCT
+        distance = cfg.NEWS_TRAIL_DISTANCE_PCT if adverse else trail_distance_pct
         candidate = peak * (1 - distance / 100)
         # Never lower an already armed stop, even after positive news.
         stop = max(candidate, stop) if stop is not None else candidate

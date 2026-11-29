@@ -45,10 +45,19 @@ def read_prices(path):
     return result
 
 
-def replay(prices, forecasts, quality, tickers, *, capital=40000., cost_bps=10., start=None, end=None, exit_policy="adaptive", hard_stop_pct=25., grace_sessions=5, decision_fn=None):
+def replay(prices, forecasts, quality, tickers, *, capital=40000.,
+           cost_bps=profit_cfg.V2_COST_BPS_PER_SIDE, start=None, end=None,
+           exit_policy="adaptive", hard_stop_pct=profit_cfg.V2_HARD_STOP_PCT,
+           grace_sessions=profit_cfg.V2_GRACE_SESSIONS, decision_fn=None,
+           activation_pct=profit_cfg.V2_ACTIVATION_PCT,
+           trail_distance_pct=profit_cfg.V2_TRAIL_DISTANCE_PCT,
+           renewal_max_loss_pct=profit_cfg.V2_RENEWAL_MAX_LOSS_PCT):
     decision_fn = decision_fn or decide
-    if exit_policy not in EXIT_POLICIES or not 0 < hard_stop_pct < 100 or grace_sessions < 0:
-        raise ValueError('Unknown exit policy')
+    if (exit_policy not in EXIT_POLICIES or not 0 < hard_stop_pct < 100
+            or grace_sessions < 0 or not 0 < activation_pct < 100
+            or not profit_cfg.NEWS_TRAIL_DISTANCE_PCT <= trail_distance_pct < 100
+            or (renewal_max_loss_pct is not None and not 0 <= renewal_max_loss_pct < 100)):
+        raise ValueError('Invalid exit policy parameters')
     if not tickers or len(set(tickers)) != len(tickers) or BENCHMARK in tickers:
         raise ValueError('Invalid stock universe')
     if not forecasts or not quality or not 0 <= cost_bps < 10000 or capital <= 0:
@@ -153,7 +162,9 @@ def replay(prices, forecasts, quality, tickers, *, capital=40000., cost_bps=10.,
                     was_armed = state.stop is not None
                     reason = review_position(state, close, i, r, exit_policy,
                                              hard_stop_pct=hard_stop_pct, grace_sessions=grace_sessions,
-                                             min_hold=trading_cfg.MIN_HOLD_SESSIONS)
+                                             min_hold=trading_cfg.MIN_HOLD_SESSIONS,
+                                             activation_pct=activation_pct, trail_distance_pct=trail_distance_pct,
+                                             renewal_max_loss_pct=renewal_max_loss_pct)
                     counts[s]['thesis_renewals'] += state.renewals-before
                     counts[s]['trailing_activations'] += int(not was_armed and state.stop is not None)
                     if reason:
@@ -199,7 +210,22 @@ def replay(prices, forecasts, quality, tickers, *, capital=40000., cost_bps=10.,
     dax_return=summaries['dax']['return_pct']
     for r in summaries.values():
         r['relative_dax_pp']=r['return_pct']-dax_return
-    return {'research_only':True,'exit_policy':exit_policy,'policy_parameters':{'hard_stop_pct':hard_stop_pct,'grace_sessions':grace_sessions,'min_hold_sessions':trading_cfg.MIN_HOLD_SESSIONS,'activation_pct':profit_cfg.ACTIVATION_PCT,'trail_distance_pct':profit_cfg.TRAIL_DISTANCE_PCT,'confirm_sessions':profit_cfg.CONFIRM_SESSIONS},'start':sessions[0].isoformat(),'first_execution':sessions[1].isoformat(),'end':sessions[-1].isoformat(),'capital':capital,'cost_bps_per_side':cost_bps,'universe':list(tickers),'strategies':summaries,'stock_results':stock_results,'decision_attribution':[dict(action=a,source=s,channel=c,count=n) for (a,s,c),n in sorted(attribution.items())]}, curves, trade_rows, outcomes
+    return {'research_only':True,'exit_policy':exit_policy,'policy_parameters':{'hard_stop_pct':hard_stop_pct,'grace_sessions':grace_sessions,'min_hold_sessions':trading_cfg.MIN_HOLD_SESSIONS,'activation_pct':activation_pct,'trail_distance_pct':trail_distance_pct,'renewal_max_loss_pct':renewal_max_loss_pct,'confirm_sessions':profit_cfg.CONFIRM_SESSIONS},'start':sessions[0].isoformat(),'first_execution':sessions[1].isoformat(),'end':sessions[-1].isoformat(),'capital':capital,'cost_bps_per_side':cost_bps,'universe':list(tickers),'strategies':summaries,'stock_results':stock_results,'decision_attribution':[dict(action=a,source=s,channel=c,count=n) for (a,s,c),n in sorted(attribution.items())]}, curves, trade_rows, outcomes
+
+
+def add_exit_arguments(p):
+    p.add_argument('--hard-stop-pct',type=float,default=profit_cfg.V2_HARD_STOP_PCT)
+    p.add_argument('--grace-sessions',type=int,default=profit_cfg.V2_GRACE_SESSIONS)
+    p.add_argument('--activation-pct',type=float,default=profit_cfg.V2_ACTIVATION_PCT)
+    p.add_argument('--trail-distance-pct',type=float,default=profit_cfg.V2_TRAIL_DISTANCE_PCT)
+    p.add_argument('--renewal-max-loss-pct',type=float,default=profit_cfg.V2_RENEWAL_MAX_LOSS_PCT)
+    p.add_argument('--unrestricted-renewal',action='store_true',help='Reproduce the old unlimited-loss renewal rule')
+
+
+def exit_arguments(a):
+    return dict(hard_stop_pct=a.hard_stop_pct, grace_sessions=a.grace_sessions,
+                activation_pct=a.activation_pct, trail_distance_pct=a.trail_distance_pct,
+                renewal_max_loss_pct=None if a.unrestricted_renewal else a.renewal_max_loss_pct)
 
 
 def main():
@@ -207,9 +233,8 @@ def main():
     p.add_argument('--run-dir',default='data/ml/v2-temporal')
     p.add_argument('--prices',default='data/ml/prices.csv')
     p.add_argument('--exit-policy',choices=EXIT_POLICIES,default='adaptive');p.add_argument('--output');p.add_argument('--capital',type=float,default=40000.)
-    p.add_argument('--cost-bps',type=float,default=10.)
-    p.add_argument('--hard-stop-pct',type=float,default=25.)
-    p.add_argument('--grace-sessions',type=int,default=5)
+    p.add_argument('--cost-bps',type=float,default=profit_cfg.V2_COST_BPS_PER_SIDE)
+    add_exit_arguments(p)
     p.add_argument('--start',type=date.fromisoformat);p.add_argument('--end',type=date.fromisoformat)
     a=p.parse_args(); root=Path(a.run_dir)
     meta=json.loads((root/'metadata.json').read_text(encoding='utf-8'))
@@ -222,9 +247,9 @@ def main():
     if any(row['price_basis']!=meta['price_basis'] for sources in f.values() for horizons in sources.values() for row in horizons.values()):
         raise ValueError('Forecast price basis mismatch')
     from configs.market import WATCHLIST
-    report,curves,trades,outcomes=replay(read_prices(a.prices),f,q,list(WATCHLIST),capital=a.capital,cost_bps=a.cost_bps,start=a.start,end=a.end,exit_policy=a.exit_policy,hard_stop_pct=a.hard_stop_pct,grace_sessions=a.grace_sessions)
-    report.update(price_basis=meta['price_basis'],price_metadata_verified=price_meta.exists(),test_start=meta['test_start'],limitations=['Exploratory reused holdout and reconstructed news timestamps','Fixed current universe, possible survivorship bias','Raw prices may include splits and omit dividends; not a total-return comparison','DAX benchmark is frictionless; sleeves include assumed execution costs','No forced liquidation; open positions marked at latest observed close','No portfolio reallocations between stocks','Exploratory exit policies chosen after inspecting the original holdout; not independent validation','Event horizons counted from signal close; target arms trailing protection only in profit; no forced take-profit', 'Loss and trailing triggers use daily closes and next-open execution; gaps can exceed limits', 'Fresh adverse-news tightening is disabled: forecasts are not timestamped article-level reports', 'Thesis renewal requires a qualified positive proposal and otherwise allows a fixed grace period; directional entries default to 20 sessions'])
-    out=Path(a.output or root/f'backtest-adaptive-{a.exit_policy}');out.mkdir(parents=True,exist_ok=True)
+    report,curves,trades,outcomes=replay(read_prices(a.prices),f,q,list(WATCHLIST),capital=a.capital,cost_bps=a.cost_bps,start=a.start,end=a.end,exit_policy=a.exit_policy,**exit_arguments(a))
+    report.update(price_basis=meta['price_basis'],price_metadata_verified=price_meta.exists(),test_start=meta['test_start'],limitations=['Exploratory reused holdout and reconstructed news timestamps','Fixed current universe, possible survivorship bias','Raw prices may include splits and omit dividends; not a total-return comparison','DAX benchmark is frictionless; sleeves include assumed execution costs','No forced liquidation; open positions marked at latest observed close','No portfolio reallocations between stocks','Exploratory exit policies chosen after inspecting the original holdout; not independent validation','Event horizons counted from signal close; target arms trailing protection only in profit; no forced take-profit', 'Loss and trailing triggers use daily closes and next-open execution; gaps can exceed limits', 'Fresh adverse-news tightening is disabled: forecasts are not timestamped article-level reports', 'Thesis renewal requires a qualified positive proposal and compliance with the configured original-entry loss threshold, otherwise a fixed grace period; directional entries default to 20 sessions'])
+    out=Path(a.output or root/f'backtest-safeguards-v2-{a.exit_policy}');out.mkdir(parents=True,exist_ok=True)
     (out/'summary.json').write_text(json.dumps(report,indent=2,allow_nan=False),encoding='utf-8')
     for name,rows in [('equity',curves),('trades',trades),('closed_trades',outcomes),('stock_results',report['stock_results'])]:
         columns = {'trades':['strategy','ticker','side','date','signal_at','price','shares','fee','source','channel','supporting_sources','context_supporting_sources','context_opposing_sources'], 'closed_trades':['strategy','ticker','entry_date','exit_date','net_return_pct','entry_source','exit_source','exit_channel','holding_sessions']}.get(name)
