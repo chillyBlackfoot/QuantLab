@@ -107,6 +107,99 @@ def news_items(news, cutoff):
     recent=[x for x in items if cutoff-timedelta(hours=72)<=x[1]<=cutoff]
     return recent,items
 
+def investment_thesis(signal, market):
+    action = signal.get("action")
+    daily = G._number(market.get("daily_return_pct"))
+    relative = G._number(market.get("relative_return_pp"))
+
+    parts = []
+
+    # Explain the current market situation.
+    if daily is not None:
+        if daily > 0:
+            parts.append(
+                f"The share price increased by {daily:.2f}% "
+                "in the last trading session."
+            )
+        elif daily < 0:
+            parts.append(
+                f"The share price fell by {abs(daily):.2f}% "
+                "in the last trading session."
+            )
+        else:
+            parts.append("The share price remained unchanged.")
+
+    if relative is not None and relative != 0:
+        comparison = (
+            "outperformed" if relative > 0
+            else "underperformed"
+        )
+
+        parts.append(
+            f"The stock {comparison} the DAX by "
+            f"{abs(relative):.2f} percentage points."
+        )
+
+    # Explain the actual event-based model decision.
+    event = event_highlight(signal)
+
+    if event:
+        direction = (
+            "increase" if event["direction"] == "upside"
+            else "decrease"
+        )
+
+        explanation = (
+            f'{event["model"]} estimates a '
+            f'{event["value"]:.1%} likelihood score of a '
+            f'price {direction} of at least {event["target"]}% '
+            f'within the next {event["horizon"]} trading days.'
+        )
+
+        if event["base"] is not None:
+            explanation += (
+                f' The historical training baseline is '
+                f'{event["base"]:.1%}.'
+            )
+
+        parts.append(explanation)
+
+    else:
+        parts.append(S.plain_reason(signal))
+
+    # Translate the decision into practical guidance.
+    guidance = {
+        "BUY": (
+            "The model identifies a potential entry opportunity. "
+            "Review the associated risks before investing."
+        ),
+        "HOLD": (
+            "The model does not currently support a new entry "
+            "or a clear exit. Continue monitoring the stock."
+        ),
+        "SELL": (
+            "The model identifies downside risks. "
+            "Avoid a new entry and review existing exposure."
+        )
+    }
+
+    if action in guidance:
+        parts.append(guidance[action])
+
+    held = signal.get("if_held_action")
+
+    if held == "HOLD":
+        parts.append(
+            "If you already own the stock, the model "
+            "currently suggests holding your position."
+        )
+    elif held == "SELL":
+        parts.append(
+            "If you already own the stock, review "
+            "whether an exit is appropriate."
+        )
+
+    return "\n\n".join(parts)
 
 def render(st, report, signal, company_name, date_label, *, scope='report'):
     """Native layout only. The old full Markdown remains available for download."""
@@ -132,7 +225,7 @@ def render(st, report, signal, company_name, date_label, *, scope='report'):
                 metric_value(col,label,value,unit,signed)
         if s:
             st.markdown('**Investment thesis**')
-            st.write(S.plain_reason(s))
+            st.markdown(investment_thesis(s, m))
             channel=s.get('decision_channel')
             if channel in ('upside_event','downside_event'):
                 st.caption('Event-based signal: a price target may be reached during the horizon. This is not an end-return forecast.')
