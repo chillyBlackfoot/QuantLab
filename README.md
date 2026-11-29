@@ -6,7 +6,9 @@ University Challenge — The $15-an-Hour Expert
 
 ## Live Demo
 
-**[Open the QuantLab Dashboard](YOUR_PUBLIC_DASHBOARD_URL)**
+**Live demo:** the public HTTPS link will be provided with the submission.
+
+<!-- Replace with [Open the QuantLab Dashboard](https://YOUR-TUNNEL.trycloudflare.com) when the demo tunnel is running. -->
 
 The browser-based demo requires no installation and can be accessed remotely while our demo server is running.
 
@@ -69,7 +71,9 @@ QuantLab is an educational and research prototype, not a financial advisory serv
 
 ## Run Locally
 
-With the required model artifacts and data available, install the dependencies and launch the dashboard:
+The repository contains the source code, but local model artifacts, news archives, databases and generated backtest results are intentionally excluded. A fresh clone alone cannot reproduce the complete prepared demo.
+
+For the full demo, use the prepared local `data/ml/` directory, including `prices.csv`, `articles.enriched.jsonl` and the `v2-temporal/` run (model bundle, forecasts, selected model metrics, metadata, snapshots and preferred backtest summary). Install the dependencies and launch the dashboard:
 
 ```bash
 pip install -r requirements.txt

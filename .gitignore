@@ -257,3 +257,7 @@ data/market.latest.json
 data/automation_logs/
 data/report-backups/
 data/integration-backups/
+
+# Local update/rollback backups must never be committed.
+/data/*-backups/
+*.bak
