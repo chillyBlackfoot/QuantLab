@@ -13,7 +13,8 @@ def settings():
                 exit_policy=EXIT_POLICY, hard_stop_pct=HARD_STOP_PCT,
                 grace_sessions=GRACE_SESSIONS, cost_bps_per_side=COST_BPS,
                 min_hold_sessions=trading.MIN_HOLD_SESSIONS,
-                activation_pct=profit_protection.ACTIVATION_PCT,
-                trail_distance_pct=profit_protection.TRAIL_DISTANCE_PCT,
+                activation_pct=profit_protection.V2_ACTIVATION_PCT,
+                trail_distance_pct=profit_protection.V2_TRAIL_DISTANCE_PCT,
+                renewal_max_loss_pct=profit_protection.V2_RENEWAL_MAX_LOSS_PCT,
                 confirm_sessions=profit_protection.CONFIRM_SESSIONS,
                 independently_validated=False)

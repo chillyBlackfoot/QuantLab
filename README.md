@@ -81,3 +81,12 @@ python -m streamlit run dashboard/app.py
 ```
 
 Open http://localhost:8501 in your browser.
+
+For a public demo on Windows, disable visitor-triggered backend updates before starting Streamlit:
+
+```powershell
+$env:QUANTLAB_PUBLIC_DEMO = '1'
+python -m streamlit run dashboard/app.py --server.address 127.0.0.1
+```
+
+Then run `cloudflared tunnel --url http://localhost:8501` in another terminal and share the resulting HTTPS URL with the jury. The tunnel is temporary; keep the demo host and both processes running. Demo mode limits manual update controls; it is not an authentication or access-control system.

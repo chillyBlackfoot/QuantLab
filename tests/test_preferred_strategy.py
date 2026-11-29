@@ -29,3 +29,13 @@ def test_preferred_stop_and_expiry():
     s=state()
     assert review_position(s,105.,20,d,cfg.EXIT_POLICY,**kw) is None
     assert s.renewals==1
+
+
+def test_preferred_metadata_matches_executed_exit_defaults():
+    from inspect import signature
+    from demo.backtest_adaptive_exit import replay
+    params = signature(replay).parameters
+    settings = cfg.settings()
+    for key in ('activation_pct', 'trail_distance_pct', 'renewal_max_loss_pct'):
+        assert settings[key] == params[key].default
+        assert settings[key] == signature(review_position).parameters[key].default

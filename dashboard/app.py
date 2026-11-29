@@ -37,6 +37,7 @@ from core.database import DB_PATH
 
 
 
+PUBLIC_DEMO = os.environ.get('QUANTLAB_PUBLIC_DEMO', '').strip().lower() in ('1', 'true', 'yes')
 RUN = ROOT / 'data/ml/v2-temporal'
 PRICE_FILE = ROOT / 'data/ml/prices.csv'
 NEWS_DB = ROOT / 'data/quantlab_news.db'
@@ -231,6 +232,9 @@ def generated_events(mode,cutoff,snapshot,markets,articles):
 
 
 def run_backend(*args):
+    if PUBLIC_DEMO:
+        st.info('Manual backend updates are disabled for the public demo.')
+        return
     with st.spinner('Updating data using the existing backend…'):
         try:
             proc=subprocess.run([sys.executable,*args],cwd=ROOT,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=1200)
@@ -777,6 +781,8 @@ with st.sidebar:
             replay_date=st.selectbox('Replay session',dates,index=min(3,len(dates)-1),format_func=lambda d:aware(d).tz_convert('Europe/Berlin').strftime('%d %b %Y'),key='replay_day',on_change=change_context)
             st.caption('Frozen daily model inputs · reveal later prices separately.')
         else: st.caption('Using the existing saved replay snapshot, if available.')
+    elif PUBLIC_DEMO:
+        st.caption('Public demo · browsing saved signals; manual updates disabled.')
     else:
         refresh_news=st.checkbox('Refresh news as well',value=True,key='refresh_news_checkbox')
         if st.button('Update live data',type='primary',use_container_width=True):
@@ -784,7 +790,7 @@ with st.sidebar:
         st.caption('Updates the latest completed market session.')
     page=st.radio('Navigation',PAGES,key='nav',label_visibility='collapsed',format_func=lambda x:{'Market Scanner':'Companies','News Intelligence':'News','Investment Reports':'Reports','Event Performance':'Results','AI Model Performance':'AI predictions'}.get(x,x))
     st.divider()
-    if st.button('Refresh saved data',use_container_width=True):st.cache_data.clear();st.rerun()
+    if not PUBLIC_DEMO and st.button('Refresh saved data',use_container_width=True):st.cache_data.clear();st.rerun()
     st.caption('Research only · no trades executed.')
 
 # Full app reruns on mode/date/navigation changes. A fragment only watches the files,
