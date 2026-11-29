@@ -17,7 +17,7 @@ from pathlib import Path
 
 import requests
 
-from intelligence_engine.report_generator import _text, REPORT_MARKER
+from intelligence_engine.report_generator import _text, REPORT_MARKER, CURRENT_NEWS_START, CURRENT_NEWS_END, without_current_news
 
 MODEL = 'openai/gpt-oss-120b'
 GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions'
@@ -92,6 +92,11 @@ def evidence_from_report(report: str) -> dict:
     """Index the existing validated Markdown; do not fetch any new information."""
     if not isinstance(report, str) or not report.strip():
         raise AnalystError('Leerer Basisreport')
+    # Post-cutoff updates are intentionally excluded from the decision-time LLM.
+    if CURRENT_NEWS_START in report or CURRENT_NEWS_END in report:
+        report = without_current_news(report)
+        if CURRENT_NEWS_START in report or CURRENT_NEWS_END in report:
+            raise AnalystError('Unvollständige Markierung des aktuellen News-Updates')
     if len(report) > MAX_REPORT_CHARS:
         raise AnalystError('Basisreport überschreitet das Eingabelimit; keine stille Kürzung')
     result = {}
@@ -467,6 +472,11 @@ def _insert_under_section(report, heading, content):
         return report
     nxt = re.search(r'(?m)^## ', report[match.end():])
     end = match.end()+nxt.start() if nxt else len(report)
+    # Keep decision-time AI commentary above the separately dated news update.
+    if heading == 'News Analysis':
+        update_at = report.find(CURRENT_NEWS_START, match.end(), end)
+        if update_at != -1:
+            end = update_at
     return report[:end].rstrip()+'\n\n'+content.rstrip()+'\n\n'+report[end:]
 
 

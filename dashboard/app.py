@@ -562,59 +562,25 @@ def original_reports_page(mode,reports,snapshot):
     by={r['report_id']:r for r in reports};ids=list(by)
     selected=st.session_state.get('selected_report');idx=ids.index(selected) if selected in ids else 0
     rid=st.selectbox('Saved event',ids,index=idx,format_func=lambda x:company(by[x]['ticker'])+' · '+date_label(by[x]['as_of']),key='report_picker_simple_'+str(selected))
-    r=by[rid];m=B.obj(r.get('market'));n=B.obj(r.get('news'))
+    r=by[rid]
     st.subheader(company(r['ticker']));st.caption(date_label(r['as_of']))
     extra=W.archived_news(history_articles(),r['as_of'],hours=90*24) if mode=='replay' else observed_context(r['as_of'])[0]
     extra=W.company_articles(extra,r['ticker'],r['as_of'])
+    if B.obj(r.get('news')).get('assessment_method')=='manual_demo_rubric':
+        st.caption('Historical example · manually assigned news scores')
     try:
-        display_markdown(W.render_research(dict(r,research_articles=extra)),r['ticker'],r['as_of'],scope='original_event')
-    except Exception as exc:st.warning(f'Research report unavailable: {exc}')
-    if n.get('assessment_method')=='manual_demo_rubric':st.caption('Historical example · manually assigned news scores')
-    st.write('**Assessment:** '+label(r.get('assessment')))
-    if number(r.get('opportunity_score')) is not None:score_meter(number(r['opportunity_score']),'Stored opportunity score')
-    if n.get('summary'):st.write(n['summary'])
-    if number(m.get('daily_return_pct')) is not None:st.metric('Price movement',fmt(m['daily_return_pct'],'%',signed=True))
-    match=matching_forecast(snapshot,r)
-    if match:compact_signal(match)
-    if n.get('opportunities') or n.get('risks'):
-        st.markdown('**Opportunities and risks**');text_lines(n.get('opportunities'));text_lines(n.get('risks'))
-    if r.get('next_steps'):st.markdown('**Next steps**');text_lines(r['next_steps'])
-    sources=B.report_articles(r) or extra
-    if sources:
-        st.subheader('News sources')
-        for a in sources[:4]:compact_article(a)
+        raw=W.compact_research(dict(r,research_articles=extra),matching_forecast(snapshot,r))
+        display_markdown(raw,r['ticker'],r['as_of'],scope='original_event')
+    except Exception as exc:
+        st.warning(f'Research report unavailable: {exc}')
 
-def display_markdown(raw_report,ticker,cutoff,scope="report",summary=None):
+def display_markdown(raw_report,ticker,cutoff,scope="report"):
+    # A single deterministic report. No second summary or optional Groq request.
     ident=hashlib.sha256((scope+raw_report).encode('utf-8')).hexdigest()[:16]
-    if os.getenv('GROQ_API_KEY','').strip():
-        if st.button('Add AI research interpretation',key='llm_'+ident):
-            try:
-                from intelligence_engine.llm_research_analyst import enrich_report
-                with st.spinner('Analyzing existing report evidence…'):
-                    st.session_state['llm_'+ident+'_result']=enrich_report(raw_report)
-            except Exception as exc:st.warning(f'Optional AI interpretation unavailable: {exc}')
-    canonical=st.session_state.get('llm_'+ident+'_result') or raw_report
-    if summary:
-        st.markdown(summary)
-    if format_research_report is None:
-        st.warning('Report presentation module missing. Update intelligence_engine/report_presentation.py from developer-a.')
-        st.markdown(canonical)
-    else:
-        formatted=format_research_report(canonical)
-        if summary:
-            # Keep canonical evidence and LLM IDs intact. Display the legacy
-            # executive summary separately rather than replacing its assessment.
-            import re
-            legacy=re.search(r'^## Executive Summary\s*\n(.*?)(?=^## |\Z)',formatted,re.M|re.S)
-            if legacy:
-                with st.expander('Original Opportunity Engine assessment'):
-                    st.markdown(legacy.group(1))
-                formatted=formatted[:legacy.start()]+formatted[legacy.end():]
-            formatted=formatted.replace('Eine statistische ML-Prognose wurde diesem Report nicht übergeben; es wird keine Wahrscheinlichkeit erfunden.', 'The legacy report did not receive a statistical forecast. The separate daily V2 estimates are shown in the Executive Summary above.')
-        st.markdown(formatted)
-        with st.expander('Detaillierte Marktkennzahlen'):
-            st.markdown(market_metrics_markdown(raw_report))
-    st.download_button('Download research report',(summary+'\n\n---\n\n'+canonical) if summary else canonical,file_name=f'QuantLab_{ticker}_{str(cutoff)[:10]}.md',mime='text/markdown',key='download_'+ident)
+    st.markdown(raw_report)
+    st.download_button('Download research report',raw_report,
+        file_name=f'QuantLab_{ticker}_{str(cutoff)[:10]}.md',
+        mime='text/markdown',key='download_'+ident)
 
 
 def reports_page(mode,reports,snapshot,cutoff,markets,articles):
@@ -625,54 +591,27 @@ def reports_page(mode,reports,snapshot,cutoff,markets,articles):
     if len(types)>1 and st.radio('Report type',types,horizontal=True,key=k)=='Original event reports':original_reports_page(mode,reports,snapshot);return
     if st.session_state.get('research_company') not in WATCHLIST:st.session_state['research_company']=next((r['ticker'] for r in snapshot.get('companies',[]) if r.get('action')=='BUY'),next(iter(WATCHLIST)))
     ticker=st.selectbox('Company',list(WATCHLIST),format_func=company,key='research_company')
-    try:r=daily_research(ticker,mode,cutoff,snapshot,markets,articles)
-    except Exception as exc:st.info('No company data for the selected date. Select another date or update live data.');return
-    m=r['market'];match=matching_forecast(snapshot,r)
-    st.caption(date_label(r['as_of']))
-    if match:
-        st.caption('Daily AI signal: '+str(match.get('action','UNAVAILABLE'))+' · the report’s original Opportunity Engine assessment is separate.')
     try:
-        display_markdown(W.render_research(r),ticker,r['as_of'],summary=S.research_summary(r,match))
-    except Exception as exc:st.warning(f'Research report unavailable: {exc}')
-    st.divider()
-    st.subheader('Decision at a glance')
-    if match:compact_signal(match)
-    else:st.write('No model signal for this date.')
-    if match and match.get('action')=='BUY':st.write('**Next step:** Investigate the company before making an investment decision.')
-    elif match and (match.get('action')=='SELL' or match.get('if_held_action')=='SELL'):st.write('**Next step:** Review downside risks and any existing exposure.')
-    else:st.write('**Next step:** Monitor and wait for clearer evidence.')
-    if number(r.get('opportunity_score')) is not None:score_meter(number(r['opportunity_score']),'Stored opportunity score')
-    values=[('Share price',m.get('price'),' €'),('Daily movement',m.get('daily_return_pct'),'%'),('vs DAX',m.get('relative_return_pp'),' pp')]
-    visible=[v for v in values if number(v[1]) is not None]
-    if visible:
-        for col,(name,v,unit) in zip(st.columns(len(visible)),visible):col.metric(name,fmt(v,unit,signed=name!='Share price'))
-    if m.get('triggered'):st.write('Unusual movement detected. '+', '.join(x.replace('_',' ').title() for x in m.get('triggers',[])))
-    st.subheader('Relevant news')
-    relevant=W.company_articles(r.get('research_articles',[]),ticker,r['as_of'])
-    recent=W.company_articles(relevant,ticker,r['as_of'],hours=72)
-    if relevant:
-        if not recent:st.caption('Older context · no matching headlines in the last 72 hours.')
-        for a in (recent or relevant)[:3]:compact_article(a)
-        with st.expander('More news and source scores'):
-            for a in relevant[:15]:show_article(a)
-    else:st.caption('No matching news available at this cutoff.')
+        r=daily_research(ticker,mode,cutoff,snapshot,markets,articles)
+    except Exception as exc:
+        st.info('No company data for the selected date. Select another date or update live data.');return
+    match=matching_forecast(snapshot,r)
+    st.caption(date_label(r['as_of']))
+    try:
+        display_markdown(W.compact_research(r,match),ticker,r['as_of'])
+    except Exception as exc:
+        st.warning(f'Research report unavailable: {exc}')
+        # A real model signal is still useful even if Markdown generation fails.
+        if match:compact_signal(match)
     if mode=='live':
         now=pd.Timestamp.now(tz='UTC').floor('min');latest,_=observed_context(now.isoformat());later=[a for a in W.company_articles(latest,ticker,now,hours=72) if aware(a.get('available_at') or a.get('observed_at'))>aware(r['as_of'])]
         if later:
-            st.markdown('**New since the signal**');st.caption('Not used in the earlier decision.')
-            for a in later[:3]:compact_article(a)
+            with st.expander('News since the model cutoff'):
+                st.caption('Newly observed evidence; not used in the earlier decision.')
+                for a in later[:3]:compact_article(a)
     with st.expander('Price chart and model details'):
         series_chart(report_history(r,ticker).tail(22),ticker=ticker,height=230)
         if match:prediction(match,snapshot)
-    # Only offer the separate legacy strategy report if a matching stored signal exists.
-    try:
-        sig,text=W.signal_report(ticker,mode,aware(cutoff).tz_convert('Europe/Berlin').date().isoformat() if cutoff else None)
-        if sig and text and aware(sig.get('signal_at')) is not None and aware(sig['signal_at'])<=aware(cutoff):
-            with st.expander('Original saved strategy research'):
-                st.caption('Original persisted legacy strategy assessment, separate from daily V2.')
-                display_markdown(text,ticker,sig['signal_at'],scope='saved_signal')
-    except Exception:
-        pass
 
 @st.cache_data(ttl=180,show_spinner=False)
 def replay_exit_review(ticker,rows,stock,policy):

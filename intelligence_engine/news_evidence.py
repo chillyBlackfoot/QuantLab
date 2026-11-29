@@ -6,6 +6,8 @@ All data is read as of the supplied timezone-aware information cutoff.
 """
 from datetime import datetime, timedelta, timezone
 from math import isfinite
+import json
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from intelligence_engine.news_database import DATABASE_PATH
@@ -44,8 +46,8 @@ def _valid_url(value):
         return False
 
 
-def _eligible_articles(ticker, cutoff, db_path):
-    _, articles = read_news_evidence(ticker, cutoff, db_path=db_path)
+def _eligible_articles(ticker, cutoff, db_path, *, lookback_hours=72, include_risk=False):
+    _, articles = read_news_evidence(ticker, cutoff, db_path=db_path, lookback_hours=lookback_hours)
     result = []
     for article in articles:
         if not _valid_url(article.get('url')):
@@ -57,7 +59,7 @@ def _eligible_articles(ticker, cutoff, db_path):
             continue
         published = _stamp(article['published_at'])
         observed = _stamp(article['observed_at'])
-        if not cutoff - timedelta(hours=72) <= published <= observed <= cutoff:
+        if not cutoff - timedelta(hours=lookback_hours) <= published <= observed <= cutoff:
             continue
         result.append({
             'article_key': article['article_key'],
@@ -73,6 +75,8 @@ def _eligible_articles(ticker, cutoff, db_path):
                                 and article.get('sentiment_ticker') == ticker
                                 and article['direct_tickers'] == [ticker] else None),
         })
+        if include_risk:
+            result[-1]['article_risk_score'] = _article_risk(article, result[-1])
     return sorted(result, key=lambda a: (a['published_at'], a['article_key']), reverse=True)
 
 
@@ -143,3 +147,51 @@ def analyze_news(ticker, as_of, event_id=None, *, db_path=DATABASE_PATH):
         'sources': articles,
         'metrics': metrics,
     }
+
+
+def _article_risk(raw, eligible):
+    """Reuse the existing ML article-risk heuristic, not the company risk score."""
+    if eligible['sentiment_score'] is None or eligible['economic_score'] is None:
+        return None
+    try:
+        probabilities = json.loads(raw.get('sentiment_probabilities') or '{}')
+        if not isinstance(probabilities, dict) or any(_number(probabilities.get(k), 0, 1) is None for k in ('positive','negative','neutral')):
+            return None
+        if abs(sum(probabilities[k] for k in ('positive','negative','neutral'))-1) > .01:
+            return None
+        from ml_engine.enrich_news import calculate_risk
+        return _number(calculate_risk(eligible['title'],eligible['economic_score'],probabilities),0,100)
+    except (ValueError, TypeError, KeyError, ImportError):
+        return None
+
+
+def analyze_news_context(ticker, as_of, *, market_cutoff=None, db_path=DATABASE_PATH):
+    """Independent news assessment for the research report, not a trading input.
+
+    Non-overlapping age bands; publication AND observed time must be eligible.
+    No change to analyze_news(), legacy risk/outlook or trading eligibility.
+    """
+    cutoff = _stamp(as_of)
+    market = _stamp(market_cutoff) if market_cutoff is not None else cutoff
+    if market > cutoff:
+        raise ValueError('Market cutoff cannot be after news cutoff')
+    articles = _eligible_articles(ticker,cutoff,db_path,lookback_hours=90*24,include_risk=True)
+    # Latest versions already selected by read_news_evidence. Do not count an
+    # identical URL twice. Distinct articles may still refer to one event.
+    unique = {}
+    for a in sorted(articles,key=lambda x:(x['available_at'],x['published_at'],x['article_key']),reverse=True):
+        unique.setdefault(a['url'],a)
+    rows = list(unique.values())
+    windows = {}
+    for name,lower,upper in [('72h',0,72),('3_30d',72,30*24),('30_90d',30*24,90*24)]:
+        band = [a for a in rows if (lower == 0 or _stamp(a['published_at']) < cutoff-timedelta(hours=lower)) and _stamp(a['published_at']) >= cutoff-timedelta(hours=upper)]
+        metrics = _window_metrics(band)
+        risks = [a for a in band if a['article_risk_score'] is not None]
+        peak = max(risks,key=lambda a:a['article_risk_score']) if risks else None
+        metrics.update(risk_count=len(risks),max_article_risk=peak['article_risk_score'] if peak else None,
+                       risk_headline=peak['title'] if peak else None,
+                       newly_observed=sum(_stamp(a['available_at']) > market for a in band))
+        windows[name] = metrics
+    return {'ticker':ticker,'as_of':cutoff.isoformat(),'market_cutoff':market.isoformat(),
+            'assessment_method':'news_context_v1','evidence_status':'available' if rows else 'no_eligible_articles' if Path(db_path).is_file() else 'database_missing',
+            'windows':windows,'sources':rows}

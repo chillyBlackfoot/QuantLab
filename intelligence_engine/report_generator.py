@@ -5,6 +5,7 @@ The caller must pass the trading signal for the SAME ticker and decision time.
 """
 from datetime import datetime, timedelta, timezone
 from math import isfinite
+import re
 from urllib.parse import urlsplit
 
 
@@ -292,6 +293,28 @@ def generate_research_report(report, *, trading_signal=None, news_features=None,
 # legacy stored-signal Markdown contract above remains available to CLI callers.
 REPORT_LAYOUT = 'unified_v1'
 REPORT_MARKER = '<!-- quantlab:unified_v1 -->'
+CURRENT_NEWS_START = '<!-- quantlab:current_news_start -->'
+CURRENT_NEWS_END = '<!-- quantlab:current_news_end -->'
+_CURRENT_NEWS_PATTERN = re.compile(re.escape(CURRENT_NEWS_START)+r'.*?'+re.escape(CURRENT_NEWS_END), re.S)
+
+
+def without_current_news(report):
+    """Stable decision evidence and cache key, independent of a later update."""
+    return _CURRENT_NEWS_PATTERN.sub('',report)
+
+
+def refresh_current_news(enriched, raw):
+    """Preserve cached decision interpretation, refresh only the current news."""
+    new = _CURRENT_NEWS_PATTERN.search(raw)
+    old = _CURRENT_NEWS_PATTERN.search(enriched)
+    if old:
+        return enriched[:old.start()]+(new.group(0) if new else '')+enriched[old.end():]
+    if new:
+        anchor='\n## AI Forecast'
+        if anchor in enriched:
+            return enriched.replace(anchor,'\n'+new.group(0)+'\n\n## AI Forecast',1)
+    return enriched
+
 _GROUPS = {'market': 'Markt', 'news': 'Nachrichten', 'combined': 'Kombiniert'}
 _HORIZONS = {3: 5, 10: 8, 20: 10, 60: 20}
 _MARKET_FIELDS = (
@@ -544,6 +567,70 @@ def _news_context(report, cutoff, articles):
                 risks=news.get('risks',[]) if complete else [], rows=rows, source_rows=source_rows)
 
 
+
+def _current_news_content(report, market_cutoff, max_articles):
+    """Render a separately dated live update. Never feed into the decision."""
+    context = _mapping(report.get('current_news_context'))
+    at = _timestamp(context.get('as_of'))
+    if (report.get('mode') != 'live' or report.get('origin') != 'daily_research'
+            or context.get('assessment_method') != 'news_context_v1'
+            or context.get('ticker') != report['ticker'] or at is None or at <= market_cutoff
+            or _timestamp(context.get('market_cutoff')) != market_cutoff):
+        return ''
+    rows = context.get('sources') or []
+    if not isinstance(rows,list):
+        return ''
+    for a in rows:
+        a = _mapping(a)
+        pub,seen = _timestamp(a.get('published_at')), _timestamp(a.get('available_at'))
+        if (pub is None or seen is None or not at-timedelta(days=90) <= pub <= seen <= at
+                or report['ticker'] not in (a.get('direct_tickers') or []) or not _url(a.get('url'))):
+            return ''
+    out = [CURRENT_NEWS_START,'### Aktuelle Nachrichtenlage (nach dem Marktstichtag)',
+           f'Nachrichtenstand: {at.isoformat()}. Diese Analyse ist ein separates Update. Sie ändert weder die Entscheidung zum Handelsschluss noch deren ML-Prognosen.']
+    status = context.get('evidence_status')
+    if status == 'database_missing':
+        out.append('Die lokale News-Datenbank fehlt; keine aktuelle Auswertung möglich.')
+    elif status == 'read_error':
+        out.append('Die lokale News-Datenbank konnte nicht gelesen werden; keine aktuelle Auswertung möglich.')
+    elif status == 'no_eligible_articles':
+        out.append('Keine geeigneten Meldungen in den letzten 90 Tagen gefunden. Das bedeutet nicht, dass das Unternehmen risikofrei ist.')
+    elif status == 'available':
+        windows = _mapping(context.get('windows'))
+        for key,label in [('72h','Letzte 72 Stunden'),('3_30d','Älter als 72 Stunden bis 30 Tage'),('30_90d','Älter als 30 bis 90 Tage')]:
+            m = _mapping(windows.get(key));count=m.get('article_count');new=m.get('newly_observed')
+            if type(count) is not int or count < 0: continue
+            sentence=f'**{label}:** {count} Meldungen.'
+            if type(new) is int and 0 <= new <= count and new:
+                sentence+=f' Davon {new} Meldungsversionen nach dem Marktstichtag erfasst.'
+            sentiment=_bounded(m.get('weighted_sentiment'),-1,1);impact=_bounded(m.get('economic_impact'),-100,100);quality=_bounded(m.get('mean_source_score'),0,100)
+            if sentiment is not None:
+                sentence+=f' Die gewichtete Nachrichtentonalität ist {"positiv" if sentiment>0 else "negativ" if sentiment<0 else "neutral"} ({_fmt(sentiment*100,signed=True)}/100).'
+            if impact is not None: sentence+=f' Wirtschaftlicher Richtungsscore: {_fmt(impact,signed=True)}/100.'
+            if quality is not None: sentence+=f' Mittlerer Quellen-Score: {_fmt(quality)}/100.'
+            coverage=_bounded(m.get('sentiment_coverage'),0,1)
+            if coverage is not None: sentence+=f' Sentiment-Abdeckung: {_fmt(coverage*100," %") }.'
+            if count and sentiment is None: sentence+=' Kein eindeutig zugeordnetes gewichtetes Sentiment.'
+            peak=_bounded(m.get('max_article_risk'),0,100)
+            if peak is not None: sentence+=f' Höchster Artikel-Risikowert: {_fmt(peak)}/100 ("{_text(m.get("risk_headline"))}", {m.get("risk_count",0)} Meldungen bewertet).'
+            out.append(sentence)
+        # Prioritize recent sources, then economic relevance; do not call the
+        # 3-90 day articles new events. Cite each shown source with timestamps.
+        ordered=sorted(rows,key=lambda a:(_timestamp(a['published_at']) >= at-timedelta(hours=72),_number(a.get('economic_score')) or 0,_timestamp(a['published_at'])),reverse=True)
+        if ordered and max_articles:
+            out.append('**Quellen zum aktuellen Nachrichtenstand**')
+            for a in ordered[:max_articles]:
+                line=_source_line(a,_timestamp(a['published_at']),_timestamp(a['available_at']))
+                v=_bounded(a.get('sentiment_score'),-1,1);econ=_bounded(a.get('economic_score'),0,100)
+                if v is not None: line+=f' Sentiment: {_fmt(v*100,signed=True)}/100.'
+                if econ is not None: line+=f' Wirtschaftliche Relevanz: {_fmt(econ)}/100.'
+                out.append(line)
+        out.append('Die Scores sind keine Rendite- oder Verlustwahrscheinlichkeiten. Der Artikel-Risikowert ist kein Unternehmensrisiko. Mehrere Quellen können dasselbe Ereignis beschreiben.')
+    else:
+        return ''
+    out.append(CURRENT_NEWS_END)
+    return '\n\n'.join(out)
+
 def _market_content(m):
     price,daily,benchmark,relative = (_number(m.get(k)) for k in ('price','daily_return_pct','benchmark_return_pct','relative_return_pp'))
     now = []
@@ -616,6 +703,7 @@ def generate_company_report(report, *, trading_signal=None, news_features=None, 
         m={}
     current,trend,dynamics,table,history = _market_content(m)
     n = _news_context(report,cutoff,articles)
+    news_update = _current_news_content(report,cutoff,max_articles)
     s = _matched_v2(report,cutoff)
     blocks, count, returns = _forecast_content(s) if s else ([],0,{})
     held = s.get('if_held_action') if s.get('if_held_action') in ('BUY','HOLD','SELL') else None
@@ -671,7 +759,7 @@ def generate_company_report(report, *, trading_signal=None, news_features=None, 
         summary_market += '.'
     sections=[('Executive Summary',[decision,summary_market,n['summary'],forecast_summary,relationship,rec]),
               ('Market Analysis',[current,trend or 'Keine historischen Renditen verfügbar.',dynamics,table]),
-              ('News Analysis',n['text']),
+              ('News Analysis',['**Nachrichtenevidenz zum Entscheidungsstichtag**'] + n['text'] + [news_update] if news_update else n['text']),
               ('AI Forecast',(['Die folgenden Modellschätzungen stammen vom gleichen Ticker und Stichtag. Nur Werte mit positivem Validierungsskill und bestehender V2-Qualifikation werden gezeigt. Event-Scores sind unkalibrierte Modellwahrscheinlichkeiten, keine Sicherheit oder erwartete Rendite. pp = Prozentpunkte.']+blocks if s else ['Keine passende V2-Prognose für diesen Ticker und Stichtag; spätere oder fremde Prognosen werden nicht zugeordnet.'])),
               ('Bull & Bear Case',[relationship,'**Chancen:** '+(' '.join(bull) if bull else 'Keine konkreten positiven Hinweise in der verfügbaren Evidenz.'),'**Risiken:** '+(' '.join(bear) if bear else 'Keine konkreten negativen Hinweise in der verfügbaren Evidenz; das bedeutet nicht Risikofreiheit.')]),
               ('Final Assessment',[f'Dokumentiertes Signal: {action}.' if action else 'Keine dokumentierte Handelsentscheidung.',legacy_info,rec,('Ursprüngliche nächste Schritte der älteren Engine: '+ ' '.join(_text(x) for x in report.get('next_steps',[]) or [])) if report.get('next_steps') and not s else '', 'Die Modellschätzungen sind keine garantierten Renditen. Nachrichten und Marktbewegungen belegen allein keine Kausalität. Die tatsächliche Entscheidung wird nicht neu berechnet.'])]
