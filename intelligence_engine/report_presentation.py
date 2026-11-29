@@ -115,13 +115,28 @@ def _market_paragraphs(fields):
 
 
 def market_metrics_markdown(report):
-    """Full canonical market metrics for a Streamlit expander."""
-    fields = _fields(report)
-    if not fields:
-        return _section(report, _MARKET) or 'Keine Marktkennzahlen verfügbar.'
-    return '\n'.join(['| Kennzahl | Wert |', '|---|---|'] +
-                     [f'| {k} | {v} |' for k, v in fields.items()])
+    """Return the original market metrics table without duplicate headers."""
 
+    section = _section(report, _MARKET) or ""
+
+    table = [
+        line.strip()
+        for line in section.splitlines()
+        if line.strip().startswith("|")
+    ]
+
+    if table:
+        return "\n".join(table)
+
+    fields = _fields(report)
+
+    if not fields:
+        return "No market metrics available."
+
+    return "\n".join(
+        ["| Metric | Value |", "|---|---|"]
+        + [f"| {key} | {value} |" for key, value in fields.items()]
+    )
 
 def _executive_summary(report, fields, original):
     daily = _num(fields, 'Tagesrendite', ' %')

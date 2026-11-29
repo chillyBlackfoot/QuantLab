@@ -209,47 +209,115 @@ def signal_candidates(snapshot):
 
 
 def compact_research(report, signal=None):
-    """One daily report, using the existing unified generator and exact-cutoff evidence.
-    Omit duplicate legacy sections; never infer a decision from missing data.
-    """
+    """Render one English report; keep live news separate from the saved decision."""
+    from datetime import datetime, timezone
+    import sqlite3
+    import re
+    from dashboard.presentation import aware
     from intelligence_engine.report_generator import generate_company_report
+
     data = dict(report)
     data.pop('v2_forecast', None)
+    data.pop('current_news_context', None)
+
     at = aware(data.get('as_of'))
-    matched = (isinstance(signal, dict) and at is not None
-               and signal.get('ticker') == data.get('ticker')
-               and aware(signal.get('as_of')) == at
-               and data.get('mode') in ('live', 'replay')
-               and signal.get('research_only') is True
-               and signal.get('market_status') == 'evaluated'
-               and signal.get('action') in ('BUY', 'HOLD', 'SELL')
-               and isinstance(signal.get('reason'), str) and bool(signal['reason'].strip()))
+
+    if at is None:
+        raise ValueError('Invalid report cutoff')
+
+    matched = (
+        isinstance(signal, dict)
+        and signal.get('ticker') == data.get('ticker')
+        and aware(signal.get('as_of')) == at
+        and data.get('mode') in ('live', 'replay')
+        and signal.get('research_only') is True
+        and signal.get('market_status') == 'evaluated'
+        and signal.get('action') in ('BUY', 'HOLD', 'SELL')
+        and isinstance(signal.get('reason'), str)
+        and bool(signal['reason'].strip())
+    )
+
     if matched:
         data['v2_forecast'] = signal
+
+    # Read existing news without changing the original model cutoff.
+    if (
+        data.get('mode') == 'live'
+        and data.get('origin') == 'daily_research'
+    ):
+        from intelligence_engine.news_evidence import analyze_news_context
+
+        now = datetime.now(timezone.utc)
+
+        if now > at.to_pydatetime():
+            try:
+                data['current_news_context'] = analyze_news_context(
+                    data['ticker'],
+                    now,
+                    market_cutoff=at.to_pydatetime()
+                )
+
+            except (OSError, sqlite3.Error, ValueError, TypeError, KeyError):
+                data['current_news_context'] = {
+                    'ticker': data['ticker'],
+                    'as_of': now.isoformat(),
+                    'market_cutoff': at.isoformat(),
+                    'assessment_method': 'news_context_v1',
+                    'evidence_status': 'read_error',
+                    'windows': {},
+                    'sources': [],
+                }
+
     raw = generate_company_report(data)
-    # All content comes from the existing validated generator. Do not concatenate
-    # a second summary or try to fill absent legacy-engine scores.
-    allowed = {'Executive Summary', 'Market Analysis', 'Sources'}
-    if data.get('research_articles') or (data.get('news') or {}).get('sources'):
-        allowed.add('News Analysis')
-    if matched and any(isinstance(g, dict) and g.get('forecasts')
-                       for g in (signal.get('signals') or {}).values()):
+
+    # Preserve the compact dashboard layout.
+    allowed = {
+        'Executive Summary',
+        'Market Analysis',
+        'News Analysis',
+        'Sources'
+    }
+
+    if matched and any(
+        isinstance(g, dict) and g.get('forecasts')
+        for g in (signal.get('signals') or {}).values()
+    ):
         allowed.add('AI Forecast')
-    # Keep the true stored event assessment, if applicable, in the same document.
-    # It must never be substituted for the daily V2 signal.
+
     original = data.get('assessment')
     event_note = ''
-    if data.get('origin') != 'daily_research' and not matched and original in (
-            'INVESTIGATE', 'MONITOR', 'SKIP', 'HIGH_RISK', 'INSUFFICIENT_EVIDENCE'):
-        event_note = '\n\n**Gespeicherte Ereignisbewertung:** ' + original + '. Kein separates V2-Signal für diesen Ereigniszeitpunkt.'
+
+    if (
+        data.get('origin') != 'daily_research'
+        and not matched
+        and original in (
+            'INVESTIGATE',
+            'MONITOR',
+            'SKIP',
+            'HIGH_RISK',
+            'INSUFFICIENT_EVIDENCE'
+        )
+    ):
+        event_note = (
+            '\n\n**Stored event assessment:** '
+            + original
+            + '. No separate V2 signal for this event cutoff.'
+        )
+
     sections = re.split(r'(?m)(?=^## )', raw)
     out = [sections[0].rstrip()]
+
     for part in sections[1:]:
         heading = part.splitlines()[0][3:].strip()
+
         if heading not in allowed:
             continue
+
         body = part.rstrip()
+
         if heading == 'Executive Summary' and event_note:
             body += event_note
+
         out.append(body)
+
     return '\n\n'.join(out).rstrip() + '\n'
