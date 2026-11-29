@@ -64,8 +64,8 @@ Planned improvements include:
 
 ## Team
 
-- One Robotics & Artificial Intelligence student — market intelligence, machine learning and software development.
-- One Business Administration (BWL) student — business perspective, financial analysis and product development.
+- One Robotics & Artificial Intelligence student — market intelligence, machine learning and software development. Daniel Weckerle
+- One Business Administration (BWL) student — business perspective, financial analysis and product development. Nico Stielert
 
 ## AI Usage & Disclaimer
 
