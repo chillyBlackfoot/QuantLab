@@ -62,24 +62,24 @@ def test_report_separates_current_update_and_llm(tmp_path):
     path=tmp_path/'news.db';save(path,'NewNegative')
     c=analyze_news_context(T,NOW,market_cutoff=MARKET,db_path=path);r=report(c);original=deepcopy(r)
     text=generate_research_report(r)
-    assert 'V2-Einstiegssignal (Research): HOLD' in text and 'Original reason' in text
-    assert 'Aktuelle Nachrichtenlage' in text and 'NewNegative' in text and '-70,00/100' in text
-    assert 'Nachrichtenstand: '+NOW.isoformat() in text and r==original
+    assert 'V2 entry signal (research): HOLD' in text and 'Original reason' in text
+    assert 'Current news update' in text and 'NewNegative' in text and '-70.00/100' in text
+    assert 'News as of: '+NOW.isoformat() in text and r==original
     assert 'NewNegative' not in str(evidence_from_report(text))
-    assert 'gegenläufig' not in text.split('## News Analysis')[0]
+    assert 'opposing directions' not in text.split('## News Analysis')[0]
     assert len([x for x in text.splitlines() if x.startswith('## ')])==7
 
 
 def test_replay_wrong_ticker_or_future_source_rejected(tmp_path):
     path=tmp_path/'news.db';save(path,'Later');c=analyze_news_context(T,NOW,market_cutoff=MARKET,db_path=path)
     for change in ({'mode':'replay'},{'origin':'original_event'},{'current_news_context':dict(c,ticker='BMW.DE')},{'current_news_context':dict(c,market_cutoff=NOW.isoformat())},{'current_news_context':dict(c,sources=[dict(c['sources'][0],available_at=(NOW+timedelta(seconds=1)).isoformat())])}):
-        r=report(c);r.update(change);assert 'Aktuelle Nachrichtenlage' not in generate_research_report(r)
+        r=report(c);r.update(change);assert 'Current news update' not in generate_research_report(r)
 
 
 def test_missing_db_and_invalid_cutoff(tmp_path):
     path=tmp_path/'missing.db';c=analyze_news_context(T,NOW,market_cutoff=MARKET,db_path=path)
     assert c['evidence_status']=='database_missing' and not path.exists()
-    assert 'Datenbank fehlt' in generate_research_report(report(c))
+    assert 'database is missing' in generate_research_report(report(c))
     with pytest.raises(ValueError):analyze_news_context(T,MARKET,market_cutoff=NOW,db_path=path)
 
 

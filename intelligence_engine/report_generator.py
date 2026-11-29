@@ -315,29 +315,45 @@ def refresh_current_news(enriched, raw):
             return enriched.replace(anchor,'\n'+new.group(0)+'\n\n## AI Forecast',1)
     return enriched
 
-_GROUPS = {'market': 'Markt', 'news': 'Nachrichten', 'combined': 'Kombiniert'}
+def _fmt_en(value, unit="", signed=False):
+    value = _number(value)
+    if value is None:
+        return "unavailable"
+    return (f"{value:+.2f}" if signed else f"{value:.2f}") + unit
+
+
+def _source_line_en(source, published, available):
+    title = source.get("title") or source.get("headline") or "Source article"
+    provider = source.get("provider") or source.get("source") or "Unknown provider"
+    link = _url(source.get("url"))
+    return (f"- {_text(title)} — {_text(provider)}; "
+            f"published {published.isoformat()}, available {available.isoformat()}"
+            + (f" — [Source](<{link}>)" if link else ""))
+
+
+_GROUPS = {'market': 'Market', 'news': 'News', 'combined': 'Combined'}
 _HORIZONS = {3: 5, 10: 8, 20: 10, 60: 20}
 _MARKET_FIELDS = (
-    ('Kurs', 'price', '', False),
-    ('Tagesrendite', 'daily_return_pct', ' %', True),
-    ('Benchmark-Rendite', 'benchmark_return_pct', ' %', True),
-    ('Relative Performance', 'relative_return_pp', ' Prozentpunkte', True),
-    ('Volumen relativ zum Referenzwert', 'volume_ratio', 'x', False),
+    ('Price', 'price', '', False),
+    ('Daily return', 'daily_return_pct', ' %', True),
+    ('Benchmark return', 'benchmark_return_pct', ' %', True),
+    ('Relative Performance', 'relative_return_pp', ' percentage points', True),
+    ('Volume relative to reference', 'volume_ratio', 'x', False),
     ('Anomaly Score', 'anomaly_score', ' / 100', False),
     ('Stabilization Score', 'stabilization_score', ' / 100', False),
-    ('Momentum-Veränderung', 'momentum_change_pp', ' Prozentpunkte', True),
-    ('Relative Momentum', 'relative_momentum_pp', ' Prozentpunkte', True),
+    ('Momentum change', 'momentum_change_pp', ' percentage points', True),
+    ('Relative Momentum', 'relative_momentum_pp', ' percentage points', True),
     ('Drawdown', 'drawdown_pct', ' %', False),
-) + tuple((f'Rendite über {d} Perioden', f'return_{d}d_pct', ' %', True) for d in (5, 10, 20, 60))
+) + tuple((f'Return over {d} sessions', f'return_{d}d_pct', ' %', True) for d in (5, 10, 20, 60))
 _REASONS = {
-    'No sufficiently strong validation-qualified signal': 'Kein hinreichend starkes, validierungsqualifiziertes Richtungssignal.',
-    'Conflicting qualified signals within a source': 'Die qualifizierten Signale innerhalb einer Modellgruppe widersprechen sich.',
-    'Material disagreement between model sources': 'Die Modellgruppen liefern wesentlich unterschiedliche Signale.',
-    'Positive thesis but material short-term risk; defer entry': 'Die positive Einschätzung wird durch ein wesentliches kurzfristiges Risiko begrenzt; Einstieg zurückstellen.',
-    'Positive thesis; retain existing position': 'Die positive Modellthese unterstützt das Beibehalten einer bestehenden Position.',
-    'No eligible entry': 'Die Voraussetzungen für einen Einstieg wurden nicht erfüllt.',
-    'No confirmed exit': 'Die Strategie hat keinen bestätigten Ausstieg festgestellt.',
-    'Market or news evidence unavailable or unverified.': 'Die ältere Bewertungslogik hat ihre Anforderungen an Markt- oder Nachrichtenevidenz nicht erfüllt.',
+    'No sufficiently strong validation-qualified signal': 'No sufficiently strong validation-qualified directional signal.',
+    'Conflicting qualified signals within a source': 'Qualified signals within a model group conflict.',
+    'Material disagreement between model sources': 'The model groups produce materially different signals.',
+    'Positive thesis but material short-term risk; defer entry': 'Material short-term risk limits the positive outlook; defer entry.',
+    'Positive thesis; retain existing position': 'The positive model thesis supports retaining an existing position.',
+    'No eligible entry': 'The entry conditions were not met.',
+    'No confirmed exit': 'The strategy found no confirmed exit.',
+    'Market or news evidence unavailable or unverified.': 'The legacy assessment did not meet its market or news evidence requirements.',
 }
 
 
@@ -385,13 +401,13 @@ def _forecast_content(s):
             row = _mapping(rows.get(str(h)))
             values = []
             for k, title, unit, scale in (
-                ('expected_return_pct', 'Rendite am Ende', ' %', 1),
+                ('expected_return_pct', 'Expected terminal return', ' %', 1),
                 ('expected_relative_return_pp', 'vs. DAX', ' pp', 1),
-                ('expected_max_loss_pct', 'max. Verlust ab Einstieg', ' %', 1),
-                ('expected_recovery_pct', 'Erholungspotenzial', ' %', 1),
-                ('profit_probability', 'Gewinn-Score', '/100', 100),
-                ('upside_probability', f'Anstieg ≥ {threshold} %', '/100', 100),
-                ('downside_probability', f'Rückgang ≥ {threshold} %', '/100', 100),
+                ('expected_max_loss_pct', 'Expected maximum loss from entry', ' %', 1),
+                ('expected_recovery_pct', 'Expected recovery potential', ' %', 1),
+                ('profit_probability', 'Profit score', '/100', 100),
+                ('upside_probability', f'Upside ≥ {threshold} %', '/100', 100),
+                ('downside_probability', f'Downside ≥ {threshold} %', '/100', 100),
             ):
                 v = _qualified(row.get(k), k)
                 if v is None:
@@ -402,21 +418,21 @@ def _forecast_content(s):
                 if k.endswith('probability'):
                     base = _bounded(cell.get('base_rate'), 0, 1)
                     if base is not None:
-                        suffix = f' (Basisrate {_fmt(base*100, " %")})'
-                values.append(f'{title}: {_fmt(v*scale, unit, signed=k in ("expected_return_pct", "expected_relative_return_pp"))}{suffix}')
+                        suffix = f' (Base rate {_fmt_en(base*100, " %")})'
+                values.append(f'{title}: {_fmt_en(v*scale, unit, signed=k in ("expected_return_pct", "expected_relative_return_pp"))}{suffix}')
                 if k == 'expected_return_pct':
                     returns.setdefault(key, {})[h] = v
             if values:
-                parts.append(f'- {label}, {h} Handelstage: ' + '; '.join(values) + '.')
+                parts.append(f'- {label}, {h} trading days: ' + '; '.join(values) + '.')
         if not g or g.get('status') == 'unavailable':
-            blocks.append(f'**{label}:** Kein Modellstand zu diesem Stichtag.')
+            blocks.append(f'**{label}:** No model snapshot at this cutoff.')
         else:
             action = g.get('signal')
-            heading = f'**{label}:** {action}' if action in ('BUY','HOLD','SELL') else f'**{label}:** Kein Richtungssignal'
+            heading = f'**{label}:** {action}' if action in ('BUY','HOLD','SELL') else f'**{label}:** No directional signal'
             reason = g.get('reason')
             if reason:
                 heading += ' – ' + _text(_REASONS.get(reason, reason))
-            blocks.append(heading + ('\n\n' + '\n'.join(parts) if parts else '\n\nKeine numerisch qualifizierten Schätzungen.'))
+            blocks.append(heading + ('\n\n' + '\n'.join(parts) if parts else '\n\nNo validation-qualified numerical estimates.'))
     return blocks, qualified, returns
 
 
@@ -507,61 +523,61 @@ def _news_context(report, cutoff, articles):
     sentiment = _bounded(news.get('sentiment_score'), -100,100) if complete or partial else None
     impact = _bounded(news.get('economic_impact_score'), -100,100) if complete or partial else None
     # Do not label an unweighted article average as the existing weighted score.
-    label = 'Gewichtetes 72h-Sentiment' if partial else 'NewsAssessment-Sentiment' if complete else 'Mittleres Artikelsentiment (72h)'
+    label = 'Weighted 72h sentiment' if partial else 'NewsAssessment sentiment' if complete else 'Mean article sentiment (72h)'
     if sentiment is None and scored:
         sentiment = sum(scored)/len(scored)
-        label = 'Mittleres Artikelsentiment (72h)'
-    impact_label = 'Economic Impact (72h)' if partial else 'NewsAssessment-Economic Impact' if complete else 'Mittlerer Artikel-Impact (72h)'
+        label = 'Mean article sentiment (72h)'
+    impact_label = 'Economic Impact (72h)' if partial else 'NewsAssessment economic impact' if complete else 'Mean article impact (72h)'
     if impact is None and impacts:
         impact = sum(impacts)/len(impacts)
-        impact_label = 'Mittlerer Artikel-Impact (72h)'
+        impact_label = 'Mean article impact (72h)'
     count = len(recent)
     if source_rows:
         recent_urls = {_url(r['article'].get('url')) for r in recent}
         extra_urls = {_url(src.get('url')) for src,p,_ in source_rows if p >= cutoff-timedelta(hours=72)}
         count += len(extra_urls-recent_urls-{None})
-    summary = ((f'{count} zugeordnete Meldung' if count==1 else f'{count} zugeordnete Meldungen')+' in den letzten 72 Stunden' if count else 'Keine zugeordnete 72h-Meldung in der übergebenen Evidenz')
+    summary = ((f'{count} matched article' if count==1 else f'{count} matched articles')+' in the last 72 hours' if count else 'No matched 72h articles in the supplied evidence')
     if sentiment is not None:
-        summary += f'; {label}: {_fmt(sentiment,signed=True)}/100 ({"positiv" if sentiment>0 else "negativ" if sentiment<0 else "neutral"})'
+        summary += f'; {label}: {_fmt_en(sentiment,signed=True)}/100 ({"positive" if sentiment>0 else "negative" if sentiment<0 else "neutral"})'
     summary += '.'
     if impact is not None:
-        summary += f' Wirtschaftlicher Richtungsscore: {_fmt(impact,signed=True)}/100.'
+        summary += f' Economic impact score: {_fmt_en(impact,signed=True)}/100.'
     if risks:
-        summary += f' Höchster Artikel-Risikowert: {_fmt(max(r["risk"] for r in risks))}/100 (kein Unternehmensrisiko).'
+        summary += f' Highest article risk score: {_fmt_en(max(r["risk"] for r in risks))}/100 (not company-wide risk).'
     if mode == 'replay':
-        summary += ' Historische Meldungen sind rekonstruiert, nicht als damalige Originalversionen verifiziert.'
+        summary += ' Historical news records are reconstructed, not verified original versions.'
     text = [summary]
     if len(rows) > len(recent):
-        text.append(f'Im 90-Tage-Kontext liegen {len(rows)} Meldungen vor; ältere Ereignisse sind keine aktuellen Nachrichten.')
+        text.append(f'The 90-day context contains {len(rows)} articles; older events are not current news.')
     if complete and news.get('summary'):
         text.append(_text(news['summary']))
     if complete and news.get('assessment_method') == 'manual_demo_rubric':
-        text.append('Die historische NewsAssessment wurde manuell bewertet; sie ist keine live ermittelte Modellprognose.')
+        text.append('The historical NewsAssessment was scored manually; it is not a live model forecast.')
     if scored:
-        text.append(f'Für {len(scored)} von {len(recent)} Artikelmeldungen im 72h-Fenster liegt zugeordnetes Sentiment vor.')
+        text.append(f'Company-attributed sentiment is available for {len(scored)} of {len(recent)} articles in the 72h window.')
     metrics = []
     if sentiment is not None:
-        metrics.append(f'| {label} | {_fmt(sentiment, signed=True)} |')
+        metrics.append(f'| {label} | {_fmt_en(sentiment, signed=True)} |')
     if impact is not None:
-        metrics.append(f'| {impact_label} | {_fmt(impact, signed=True)} |')
+        metrics.append(f'| {impact_label} | {_fmt_en(impact, signed=True)} |')
     if metrics:
-        text.append('Die Nachrichtenscores beschreiben Tonalität und wirtschaftliche Richtung, nicht die erwartete Aktienrendite.')
-        text.append('\n'.join(['| Kennzahl | Wert |','|---|---|']+metrics))
+        text.append('News scores describe tone and economic direction, not expected stock returns.')
+        text.append('\n'.join(['| Metric | Value |','|---|---|']+metrics))
     if risks:
         peak = max(risks,key=lambda r:r['risk'])
-        text.append(f'Höchster vorliegender Artikel-Risikowert: {_fmt(peak["risk"])}/100 ({len(risks)} von {len(recent)} Meldungen bewertet), „{_text(peak["article"].get("title"))}“. Das ist eine artikelbezogene Einschätzung, kein Unternehmensrisiko und keine Verlustwahrscheinlichkeit.')
+        text.append(f'Highest available article risk score: {_fmt_en(peak["risk"])}/100 ({len(risks)} of {len(recent)} articles scored), “{_text(peak["article"].get("title"))}”. This is an article-level assessment, not company-wide risk or a probability of loss.')
     legacy_risk = _bounded(news.get('risk_score'),0,100) if complete else None
     if legacy_risk is not None:
-        text.append(f'Gespeicherter News-Risk der älteren Bewertungslogik: {_fmt(legacy_risk)}/100.')
+        text.append(f'Stored legacy news risk: {_fmt_en(legacy_risk)}/100.')
     elif not risks:
-        text.append('Kein zulässiger Nachrichten-Risikowert vorhanden; fehlende Bewertung bedeutet nicht geringes Risiko.')
+        text.append('No eligible news risk score is available; missing evidence does not imply low risk.')
     if not complete and (partial or rows):
-        text.append('Die vorhandene Nachrichtenevidenz ist Kontext, keine vollständige Bewertung der älteren Opportunity Engine.')
+        text.append('The available news evidence provides context, not a complete legacy Opportunity Engine assessment.')
     if recent or rows:
         shown = (recent or rows)[:3]
-        text.append(('Wichtige aktuelle Meldungen: ' if recent else 'Ältere Kontextmeldungen: ') + '; '.join('„'+_text(r['article'].get('title') or r['article'].get('headline') or 'Quellenmeldung')+'“' for r in shown)+'.')
+        text.append(('Key recent headlines: ' if recent else 'Older context headlines: ') + '; '.join('“'+_text(r['article'].get('title') or r['article'].get('headline') or 'Source article')+'”' for r in shown)+'.')
     elif partial and source_rows:
-        text.append('Meldungen: '+ '; '.join('„'+_text(src.get('title') or 'Quellenmeldung')+'“' for src,_,_ in source_rows[:3])+'.')
+        text.append('Headlines: '+ '; '.join('“'+_text(src.get('title') or 'Source article')+'”' for src,_,_ in source_rows[:3])+'.')
     return dict(text=text, summary=summary, sentiment=sentiment, impact=impact,
                 complete=complete, opportunities=news.get('opportunities',[]) if complete else [],
                 risks=news.get('risks',[]) if complete else [], rows=rows, source_rows=source_rows)
@@ -586,46 +602,46 @@ def _current_news_content(report, market_cutoff, max_articles):
         if (pub is None or seen is None or not at-timedelta(days=90) <= pub <= seen <= at
                 or report['ticker'] not in (a.get('direct_tickers') or []) or not _url(a.get('url'))):
             return ''
-    out = [CURRENT_NEWS_START,'### Aktuelle Nachrichtenlage (nach dem Marktstichtag)',
-           f'Nachrichtenstand: {at.isoformat()}. Diese Analyse ist ein separates Update. Sie ändert weder die Entscheidung zum Handelsschluss noch deren ML-Prognosen.']
+    out = [CURRENT_NEWS_START,'### Current news update (after market cutoff)',
+           f'News as of: {at.isoformat()}. This is a separate update. It does not change the decision at market close or its ML forecasts.']
     status = context.get('evidence_status')
     if status == 'database_missing':
-        out.append('Die lokale News-Datenbank fehlt; keine aktuelle Auswertung möglich.')
+        out.append('The local news database is missing; no current assessment is available.')
     elif status == 'read_error':
-        out.append('Die lokale News-Datenbank konnte nicht gelesen werden; keine aktuelle Auswertung möglich.')
+        out.append('The local news database could not be read; no current assessment is available.')
     elif status == 'no_eligible_articles':
-        out.append('Keine geeigneten Meldungen in den letzten 90 Tagen gefunden. Das bedeutet nicht, dass das Unternehmen risikofrei ist.')
+        out.append('No eligible articles were found in the last 90 days. This does not mean the company is risk-free.')
     elif status == 'available':
         windows = _mapping(context.get('windows'))
-        for key,label in [('72h','Letzte 72 Stunden'),('3_30d','Älter als 72 Stunden bis 30 Tage'),('30_90d','Älter als 30 bis 90 Tage')]:
+        for key,label in [('72h','Last 72 hours'),('3_30d','Over 72 hours to 30 days'),('30_90d','Over 30 to 90 days')]:
             m = _mapping(windows.get(key));count=m.get('article_count');new=m.get('newly_observed')
             if type(count) is not int or count < 0: continue
-            sentence=f'**{label}:** {count} Meldungen.'
+            sentence=f'**{label}:** {count} articles.'
             if type(new) is int and 0 <= new <= count and new:
-                sentence+=f' Davon {new} Meldungsversionen nach dem Marktstichtag erfasst.'
+                sentence+=f' Of these, {new} article versions were recorded after the market cutoff.'
             sentiment=_bounded(m.get('weighted_sentiment'),-1,1);impact=_bounded(m.get('economic_impact'),-100,100);quality=_bounded(m.get('mean_source_score'),0,100)
             if sentiment is not None:
-                sentence+=f' Die gewichtete Nachrichtentonalität ist {"positiv" if sentiment>0 else "negativ" if sentiment<0 else "neutral"} ({_fmt(sentiment*100,signed=True)}/100).'
-            if impact is not None: sentence+=f' Wirtschaftlicher Richtungsscore: {_fmt(impact,signed=True)}/100.'
-            if quality is not None: sentence+=f' Mittlerer Quellen-Score: {_fmt(quality)}/100.'
+                sentence+=f' Weighted news sentiment is {"positive" if sentiment>0 else "negative" if sentiment<0 else "neutral"} ({_fmt_en(sentiment*100,signed=True)}/100).'
+            if impact is not None: sentence+=f' Economic impact score: {_fmt_en(impact,signed=True)}/100.'
+            if quality is not None: sentence+=f' Mean source quality score: {_fmt_en(quality)}/100.'
             coverage=_bounded(m.get('sentiment_coverage'),0,1)
-            if coverage is not None: sentence+=f' Sentiment-Abdeckung: {_fmt(coverage*100," %") }.'
-            if count and sentiment is None: sentence+=' Kein eindeutig zugeordnetes gewichtetes Sentiment.'
+            if coverage is not None: sentence+=f' Sentiment coverage: {_fmt_en(coverage*100," %") }.'
+            if count and sentiment is None: sentence+=' No unambiguous weighted company sentiment is available.'
             peak=_bounded(m.get('max_article_risk'),0,100)
-            if peak is not None: sentence+=f' Höchster Artikel-Risikowert: {_fmt(peak)}/100 ("{_text(m.get("risk_headline"))}", {m.get("risk_count",0)} Meldungen bewertet).'
+            if peak is not None: sentence+=f' Highest article risk score: {_fmt_en(peak)}/100 ("{_text(m.get("risk_headline"))}", {m.get("risk_count",0)} articles scored).'
             out.append(sentence)
         # Prioritize recent sources, then economic relevance; do not call the
         # 3-90 day articles new events. Cite each shown source with timestamps.
         ordered=sorted(rows,key=lambda a:(_timestamp(a['published_at']) >= at-timedelta(hours=72),_number(a.get('economic_score')) or 0,_timestamp(a['published_at'])),reverse=True)
         if ordered and max_articles:
-            out.append('**Quellen zum aktuellen Nachrichtenstand**')
+            out.append('**Sources for the current news update**')
             for a in ordered[:max_articles]:
-                line=_source_line(a,_timestamp(a['published_at']),_timestamp(a['available_at']))
+                line=_source_line_en(a,_timestamp(a['published_at']),_timestamp(a['available_at']))
                 v=_bounded(a.get('sentiment_score'),-1,1);econ=_bounded(a.get('economic_score'),0,100)
-                if v is not None: line+=f' Sentiment: {_fmt(v*100,signed=True)}/100.'
-                if econ is not None: line+=f' Wirtschaftliche Relevanz: {_fmt(econ)}/100.'
+                if v is not None: line+=f' Sentiment: {_fmt_en(v*100,signed=True)}/100.'
+                if econ is not None: line+=f' Economic relevance: {_fmt_en(econ)}/100.'
                 out.append(line)
-        out.append('Die Scores sind keine Rendite- oder Verlustwahrscheinlichkeiten. Der Artikel-Risikowert ist kein Unternehmensrisiko. Mehrere Quellen können dasselbe Ereignis beschreiben.')
+        out.append('These scores are not returns or loss probabilities. Article risk is not company-wide risk. Multiple sources may describe the same event.')
     else:
         return ''
     out.append(CURRENT_NEWS_END)
@@ -635,53 +651,53 @@ def _market_content(m):
     price,daily,benchmark,relative = (_number(m.get(k)) for k in ('price','daily_return_pct','benchmark_return_pct','relative_return_pp'))
     now = []
     if price is not None:
-        now.append(f'Der erfasste Kurs beträgt {_fmt(price)}.')
+        now.append(f'The recorded share price is {_fmt_en(price)}.')
     if daily is not None:
-        now.append(f'Die letzte Handelssitzung endete mit {_fmt(daily," %",True)}.')
+        now.append(f'The last trading session ended with a return of {_fmt_en(daily," %",True)}.')
     if benchmark is not None:
-        now.append(f'Der DAX veränderte sich um {_fmt(benchmark," %",True)}.')
+        now.append(f'The DAX moved by {_fmt_en(benchmark," %",True)}.')
     if relative is not None:
-        now.append('Die Aktie entwickelte sich gleichauf mit dem DAX.' if relative == 0 else f'Damit entwickelte sie sich um {_fmt(abs(relative))} Prozentpunkte {"besser" if relative > 0 else "schlechter"} als der DAX.')
+        now.append('The stock matched the DAX return.' if relative == 0 else f'The stock therefore {"outperformed" if relative > 0 else "underperformed"} the DAX by {_fmt_en(abs(relative))} percentage points.')
     history = {h: _number(m.get(f'return_{h}d_pct')) for h in (5,10,20,60)}
     history = {h:v for h,v in history.items() if v is not None}
     trend = ''
     if history:
-        trend = 'Kumulierte Kursentwicklung: '+ '; '.join(f'{h} Handelstage {_fmt(v," %",True)}' for h,v in history.items())+'.'
+        trend = 'Cumulative returns: '+ '; '.join(f'{h} trading days {_fmt_en(v," %",True)}' for h,v in history.items())+'.'
         if len(history) > 1:
             first,last = history[min(history)],history[max(history)]
-            if first<0<last: trend += ' Kurzfristige Schwäche trifft auf eine positive längere Kursentwicklung; eine Trendwende ist damit nicht nachgewiesen.'
-            elif last<0<first: trend += ' Kurzfristige Gewinne stehen einem längerfristigen Verlust gegenüber; eine nachhaltige Erholung ist offen.'
-            elif all(v>0 for v in history.values()): trend += ' Alle verfügbaren Zeiträume zeigen Gewinne; deren Fortsetzung ist offen.'
-            elif all(v<0 for v in history.values()): trend += ' Alle verfügbaren Zeiträume zeigen Verluste; ein Ende der Schwäche ist nicht belegt.'
-            else: trend += ' Die Zeiträume ergeben ein gemischtes Bild.'
+            if first<0<last: trend += ' Short-term weakness contrasts with a positive longer-term return; this does not establish a reversal.'
+            elif last<0<first: trend += ' Short-term gains contrast with a longer-term loss; a sustained recovery remains uncertain.'
+            elif all(v>0 for v in history.values()): trend += ' All available horizons show gains; their continuation is uncertain.'
+            elif all(v<0 for v in history.values()): trend += ' All available horizons show losses; an end to the weakness is not established.'
+            else: trend += ' The horizons present a mixed picture.'
     volume,momentum,dd,stabil,anomaly = (_number(m.get(k)) for k in ('volume_ratio','momentum_change_pp','drawdown_pct','stabilization_score','anomaly_score'))
     dyn = []
     if volume is not None and volume >= 0:
-        dyn.append(f'Das Handelsvolumen beträgt {_fmt(volume*100," %")} des Referenzwerts und zeigt {"erhöhte" if volume>1 else "geringere" if volume<1 else "vergleichbare"} Aktivität, keine eindeutige Kauf- oder Verkaufsdominanz.')
+        dyn.append(f'Trading volume is {_fmt_en(volume*100," %")} of its reference level, indicating {"higher" if volume>1 else "lower" if volume<1 else "similar"} activity, not clear buying or selling dominance.')
     if momentum is not None:
-        dyn.append(f'Die Kursdynamik hat sich um {_fmt(momentum," Prozentpunkte",True)} verändert.')
+        dyn.append(f'Momentum changed by {_fmt_en(momentum," percentage points",True)}.')
     if dd is not None:
-        dyn.append(f'Der gemessene Rückgang vom Hoch (Drawdown) beträgt {_fmt(dd," %")}.')
+        dyn.append(f'The measured drawdown from a previous high is {_fmt_en(dd," %")}.')
     if anomaly is not None and m.get('triggered'):
-        dyn.append(f'Die Engine hat eine Kursauffälligkeit erkannt (Score {_fmt(anomaly)}/100); daraus folgt keine Fehlbewertung.')
+        dyn.append(f'The engine detected an unusual price movement (score {_fmt_en(anomaly)}/100); this does not establish mispricing.')
     if stabil is not None:
-        dyn.append(f'Der Stabilisierungsscore liegt bei {_fmt(stabil)}/100; er ist keine Kurswahrscheinlichkeit.')
+        dyn.append(f'The stabilization score is {_fmt_en(stabil)}/100; it is not a price probability.')
     q = _mapping(m.get('quantitative_risk'))
     vol = _number(q.get('volatility_annual_pct'))
     maxdd = _number(q.get('max_drawdown_60d_pct'))
-    if vol is not None: dyn.append(f'Die historische annualisierte Volatilität beträgt {_fmt(vol," %")} (Schwankungsmaß).')
-    if maxdd is not None: dyn.append(f'Der maximale Rückgang über 60 Sitzungen beträgt {_fmt(maxdd," %")}.')
+    if vol is not None: dyn.append(f'Historical annualized volatility is {_fmt_en(vol," %")} (a measure of fluctuation).')
+    if maxdd is not None: dyn.append(f'The maximum drawdown over 60 sessions is {_fmt_en(maxdd," %")}.')
     # Detailed values are one audit table, not duplicated in a list of placeholders.
-    fields = [(label,_fmt(m[key],unit,signed)) for label,key,unit,signed in _MARKET_FIELDS if _number(m.get(key)) is not None]
-    table = '\n'.join(['| Kennzahl | Wert |','|---|---|']+[f'| {k} | {v} |' for k,v in fields]) if fields else ''
-    return (' '.join(now) or 'Aktuelle Kursdaten fehlen für diesen Stichtag.',trend,' '.join(dyn),table,history)
+    fields = [(label,_fmt_en(m[key],unit,signed)) for label,key,unit,signed in _MARKET_FIELDS if _number(m.get(key)) is not None]
+    table = '\n'.join(['| Metric | Value |','|---|---|']+[f'| {k} | {v} |' for k,v in fields]) if fields else ''
+    return (' '.join(now) or 'Current price data is unavailable at this cutoff.',trend,' '.join(dyn),table,history)
 
 
 def _recommendation(action, held=None):
-    if action == 'BUY': return 'Einstieg vertieft prüfen, bevor eine Anlageentscheidung getroffen wird.'
-    if held == 'SELL' or action == 'SELL': return 'Abwärtsrisiken und gegebenenfalls die bestehende Position prüfen.'
-    if action == 'HOLD': return 'Beobachten und auf stärkeres validiertes Signal oder neue relevante Evidenz warten.'
-    return 'Daten aktualisieren oder einen Stichtag mit gespeicherter Modellbewertung wählen.'
+    if action == 'BUY': return 'Investigate the entry opportunity before making an investment decision.'
+    if held == 'SELL' or action == 'SELL': return 'Review downside risks and any existing position.'
+    if action == 'HOLD': return 'Monitor and wait for stronger validated signals or new relevant evidence.'
+    return 'Update the data or select a cutoff with a saved model assessment.'
 
 
 def generate_company_report(report, *, trading_signal=None, news_features=None, articles=(), max_articles=5):
@@ -710,78 +726,78 @@ def generate_company_report(report, *, trading_signal=None, news_features=None, 
     action = s.get('action') if s else trading_signal[0] if trading_signal else None
     reason = s.get('reason') if s else trading_signal[1] if trading_signal else None
     reason_text = _text(_REASONS.get(reason,reason)) if reason else ''
-    decision = f'**V2-Einstiegssignal (Research): {action}**' if s else f'**Simuliertes Trading-Signal: {action}**' if trading_signal else '**Kein Handelssignal verfügbar.**'
-    if reason: decision += '\n\n'+reason_text+'\n\nOriginalbegründung: '+_text(reason)
-    if held: decision += f'\n\n**Bestehende Position: {held}.** '+_text(_REASONS.get(s.get('if_held_reason'),s.get('if_held_reason')) or '')
-    if s and trading_signal: decision += f'\n\nSeparates gespeichertes Strategie-Signal: {trading_signal[0]} – {_text(trading_signal[1])}.'
-    if s: decision += '\n\nV2 ist eine Research-Bewertung, keine ausgeführte Order.'
-    if s and s.get('decision_source'): decision += '\n\nPrimäre Modellquelle: '+_text(s['decision_source'])+'.'
+    decision = f'**V2 entry signal (research): {action}**' if s else f'**Simulated trading signal: {action}**' if trading_signal else '**No trading signal available.**'
+    if reason: decision += '\n\n'+reason_text+'\n\nOriginal reason: '+_text(reason)
+    if held: decision += f'\n\n**Existing position: {held}.** '+_text(_REASONS.get(s.get('if_held_reason'),s.get('if_held_reason')) or '')
+    if s and trading_signal: decision += f'\n\nSeparate stored strategy signal: {trading_signal[0]} – {_text(trading_signal[1])}.'
+    if s: decision += '\n\nV2 is a research assessment, not an executed order.'
+    if s and s.get('decision_source'): decision += '\n\nPrimary model source: '+_text(s['decision_source'])+'.'
     rec = _recommendation(action,held)
     relative = _number(m.get('relative_return_pp'))
     market_value = relative if relative is not None else _number(m.get('daily_return_pct'))
     comparisons=[]
-    for label,value in [('Nachrichtensentiment',n['sentiment']),('wirtschaftlicher Richtungsscore',n['impact'])]:
+    for label,value in [('News sentiment',n['sentiment']),('economic impact score',n['impact'])]:
         if market_value is not None and value is not None and market_value != 0 and value != 0:
-            comparisons.append(label+(': gegenläufig' if market_value*value<0 else ': gleichgerichtet'))
-    relationship = (('Relativ zum DAX' if relative is not None else 'Zur absoluten Tagesbewegung')+' sind die Signale wie folgt einzuordnen: '+ '; '.join(comparisons)+'. Das ist ein Vorzeichenvergleich, keine nachgewiesene Ursache oder Überreaktion.') if comparisons else ''
+            comparisons.append(label+(': opposing directions' if market_value*value<0 else ': aligned directions'))
+    relationship = (('Relative to the DAX' if relative is not None else 'Relative to the absolute daily move')+' the signals compare as follows: '+ '; '.join(comparisons)+'. This compares directions only; it does not demonstrate causality or overreaction.') if comparisons else ''
     bull,bear=[],[]
     if relative is not None and relative:
-        (bull if relative>0 else bear).append(f'Relative Tagesperformance: {_fmt(relative," Prozentpunkte",True)} zum DAX.')
+        (bull if relative>0 else bear).append(f'Relative daily performance: {_fmt_en(relative," percentage points",True)} versus the DAX.')
     if history:
         for h in sorted({min(history),max(history)}):
             v=history[h]
-            if v: (bull if v>0 else bear).append(f'Kumulierte {h}-Tage-Rendite: {_fmt(v," %",True)}.')
+            if v: (bull if v>0 else bear).append(f'Cumulative {h}-day return: {_fmt_en(v," %",True)}.')
     if n['sentiment'] is not None and n['sentiment']:
-        (bull if n['sentiment']>0 else bear).append(f'Nachrichtenton: {_fmt(n["sentiment"],signed=True)}/100; keine Renditeprognose.')
+        (bull if n['sentiment']>0 else bear).append(f'News sentiment: {_fmt_en(n["sentiment"],signed=True)}/100; not a return forecast.')
     bull.extend(_text(x) for x in n['opportunities'] or [])
     bear.extend(_text(x) for x in n['risks'] or [])
     for group, vals in returns.items():
         h=max(vals);v=vals[h]
-        if v: (bull if v>0 else bear).append(f'{_GROUPS[group]}-Modell: erwartete {h}-Tage-Rendite {_fmt(v," %",True)} (Schätzung).')
-    legacy=report.get('assessment') or 'nicht verfügbar'
+        if v: (bull if v>0 else bear).append(f'{_GROUPS[group]} model: expected {h}-day return {_fmt_en(v," %",True)} (estimate).')
+    legacy=report.get('assessment') or 'unavailable'
     legacy_reason=' '.join(_text(_REASONS.get(r,r)) for r in report.get('reasons',[]) or [])
     legacy_label = f'`{legacy}`' if legacy in ('INVESTIGATE','MONITOR','SKIP','HIGH_RISK','INSUFFICIENT_EVIDENCE') else _text(legacy)
-    legacy_info=f'Ältere Opportunity Engine: {legacy_label}.'
+    legacy_info=f'Legacy Opportunity Engine: {legacy_label}.'
     score=_bounded(report.get('opportunity_score'),0,100)
-    if score is not None: legacy_info+=f' Score {_fmt(score)}/100.'
-    if legacy=='INSUFFICIENT_EVIDENCE': legacy_info+=' Die separate V2-Bewertung wird dadurch nicht ersetzt oder verworfen.'
+    if score is not None: legacy_info+=f' Score {_fmt_en(score)}/100.'
+    if legacy=='INSUFFICIENT_EVIDENCE': legacy_info+=' This does not replace or invalidate the separate V2 assessment.'
     if legacy_reason: legacy_info+=' '+legacy_reason
-    forecast_summary = ('Es liegen qualifizierte V2-Modellschätzungen vor.' if count else 'Keine numerisch qualifizierten V2-Prognosen liegen vor.')
+    forecast_summary = ('Validation-qualified V2 model estimates are available.' if count else 'No validation-qualified numerical V2 forecasts are available.')
     # Explicitly state model source context, not a synthetic confidence score.
     for group in ('combined','market','news'):
         if group in returns:
-            h=max(returns[group]); model_name={'combined':'kombinierte Modell','market':'Marktmodell','news':'Nachrichtenmodell'}[group];forecast_summary+=f' Das {model_name} schätzt für {h} Handelstage {_fmt(returns[group][h]," %",True)} Rendite.';break
+            h=max(returns[group]); model_name={'combined':'combined model','market':'market model','news':'news model'}[group];forecast_summary+=f' The {model_name} estimates a {_fmt_en(returns[group][h]," %",True)} return over {h} trading days.';break
     summary_market=current
     if history:
         first,last=min(history),max(history)
-        summary_market += f' Über {first} Handelstage: {_fmt(history[first], " %",True)}'
-        if last!=first: summary_market += f'; über {last} Handelstage: {_fmt(history[last], " %",True)}'
+        summary_market += f' Over {first} trading days: {_fmt_en(history[first], " %",True)}'
+        if last!=first: summary_market += f'; over {last} trading days: {_fmt_en(history[last], " %",True)}'
         summary_market += '.'
     sections=[('Executive Summary',[decision,summary_market,n['summary'],forecast_summary,relationship,rec]),
-              ('Market Analysis',[current,trend or 'Keine historischen Renditen verfügbar.',dynamics,table]),
-              ('News Analysis',['**Nachrichtenevidenz zum Entscheidungsstichtag**'] + n['text'] + [news_update] if news_update else n['text']),
-              ('AI Forecast',(['Die folgenden Modellschätzungen stammen vom gleichen Ticker und Stichtag. Nur Werte mit positivem Validierungsskill und bestehender V2-Qualifikation werden gezeigt. Event-Scores sind unkalibrierte Modellwahrscheinlichkeiten, keine Sicherheit oder erwartete Rendite. pp = Prozentpunkte.']+blocks if s else ['Keine passende V2-Prognose für diesen Ticker und Stichtag; spätere oder fremde Prognosen werden nicht zugeordnet.'])),
-              ('Bull & Bear Case',[relationship,'**Chancen:** '+(' '.join(bull) if bull else 'Keine konkreten positiven Hinweise in der verfügbaren Evidenz.'),'**Risiken:** '+(' '.join(bear) if bear else 'Keine konkreten negativen Hinweise in der verfügbaren Evidenz; das bedeutet nicht Risikofreiheit.')]),
-              ('Final Assessment',[f'Dokumentiertes Signal: {action}.' if action else 'Keine dokumentierte Handelsentscheidung.',legacy_info,rec,('Ursprüngliche nächste Schritte der älteren Engine: '+ ' '.join(_text(x) for x in report.get('next_steps',[]) or [])) if report.get('next_steps') and not s else '', 'Die Modellschätzungen sind keine garantierten Renditen. Nachrichten und Marktbewegungen belegen allein keine Kausalität. Die tatsächliche Entscheidung wird nicht neu berechnet.'])]
+              ('Market Analysis',[current,trend or 'No historical returns available.',dynamics,table]),
+              ('News Analysis',['**News evidence at the decision cutoff**'] + n['text'] + [news_update] if news_update else n['text']),
+              ('AI Forecast',(['These model estimates refer to the same ticker and cutoff. Only estimates with positive validation skill and existing V2 qualification are shown. Event scores are uncalibrated model probabilities, not confidence or expected returns. pp = percentage points.']+blocks if s else ['No matching V2 forecast for this ticker and cutoff; forecasts from other dates or companies are not attached.'])),
+              ('Bull & Bear Case',[relationship,'**Bull case:** '+(' '.join(bull) if bull else 'No concrete positive signals in the available evidence.'),'**Bear case:** '+(' '.join(bear) if bear else 'No concrete negative signals in the available evidence; this does not imply an absence of risk.')]),
+              ('Final Assessment',[f'Documented signal: {action}.' if action else 'No documented trading decision.',legacy_info,rec,('Original next steps from the legacy engine: '+ ' '.join(_text(x) for x in report.get('next_steps',[]) or [])) if report.get('next_steps') and not s else '', 'Model estimates are not guaranteed returns. News and market movements alone do not establish causality. The documented decision is not recalculated.'])]
     sources=[]; seen=set()
     for src in m.get('sources',[]) or []:
         if not isinstance(src,dict) or not src.get('provider'): continue
-        url=_url(src.get('url')); line=f'- {_text(src["provider"])}'+(f' — [Quelle](<{url}>)' if url else '')
+        url=_url(src.get('url')); line=f'- {_text(src["provider"])}'+(f' — [Source](<{url}>)' if url else '')
         if line not in seen: sources.append(line);seen.add(line)
     for src,p,a in n['source_rows'][:max_articles]:
         url=_url(src.get('url'))
         if url and url in seen: continue
-        sources.append(_source_line(src,p,a));seen.add(url)
+        sources.append(_source_line_en(src,p,a));seen.add(url)
     added=0
     for row in n['rows']:
         if added>=max_articles: break
         src=row['article'];url=_url(src.get('url'))
         if url and url in seen: continue
-        sources.append(_source_line(src,row['published'],row['seen']));seen.add(url);added+=1
-    if s: sources.append(f'- Gespeicherte Decision AI V2, Stichtag {cutoff.isoformat()}; {"historischer Replay" if mode=="replay" else "Live-Tagesmodell"}.')
-    sections.append(('Sources',['\n'.join(sources) or 'Keine benannten Quellen übergeben.','Mehrere Meldungen können dasselbe Ereignis betreffen; historische Archivdaten sind rekonstruiert.']))
-    prefix=[f'# Research Report: {_text(ticker)}',f'Stand: {cutoff.isoformat()} | Modus: {_text(mode)}',REPORT_MARKER]
-    if mode=='mock': prefix.append('**Simulationsdaten: keine reale Marktempfehlung.**')
+        sources.append(_source_line_en(src,row['published'],row['seen']));seen.add(url);added+=1
+    if s: sources.append(f'- Saved Decision AI V2, cutoff {cutoff.isoformat()}; {"historical replay" if mode=="replay" else "live daily model"}.')
+    sections.append(('Sources',['\n'.join(sources) or 'No named sources supplied.','Multiple articles may cover the same event; historical archive data is reconstructed.']))
+    prefix=[f'# Research Report: {_text(ticker)}',f'As of: {cutoff.isoformat()} | Mode: {_text(mode)}',REPORT_MARKER]
+    if mode=='mock': prefix.append('**Simulation data: not a real market recommendation.**')
     for title,body in sections:
         prefix.extend(['## '+title]+[x for x in body if x])
     return '\n\n'.join(prefix)+'\n'
