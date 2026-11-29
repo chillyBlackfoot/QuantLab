@@ -563,24 +563,35 @@ def original_reports_page(mode,reports,snapshot):
     selected=st.session_state.get('selected_report');idx=ids.index(selected) if selected in ids else 0
     rid=st.selectbox('Saved event',ids,index=idx,format_func=lambda x:company(by[x]['ticker'])+' · '+date_label(by[x]['as_of']),key='report_picker_simple_'+str(selected))
     r=by[rid]
-    st.subheader(company(r['ticker']));st.caption(date_label(r['as_of']))
     extra=W.archived_news(history_articles(),r['as_of'],hours=90*24) if mode=='replay' else observed_context(r['as_of'])[0]
     extra=W.company_articles(extra,r['ticker'],r['as_of'])
     if B.obj(r.get('news')).get('assessment_method')=='manual_demo_rubric':
         st.caption('Historical example · manually assigned news scores')
     try:
-        raw=W.compact_research(dict(r,research_articles=extra),matching_forecast(snapshot,r))
-        display_markdown(raw,r['ticker'],r['as_of'],scope='original_event')
+        show_research_cards(dict(r,research_articles=extra),matching_forecast(snapshot,r),scope='original_event')
     except Exception as exc:
         st.warning(f'Research report unavailable: {exc}')
 
 def display_markdown(raw_report,ticker,cutoff,scope="report"):
-    # A single deterministic report. No second summary or optional Groq request.
+    # Keep full canonical report as download; don't render the Markdown wall.
     ident=hashlib.sha256((scope+raw_report).encode('utf-8')).hexdigest()[:16]
-    st.markdown(raw_report)
     st.download_button('Download research report',raw_report,
         file_name=f'QuantLab_{ticker}_{str(cutoff)[:10]}.md',
         mime='text/markdown',key='download_'+ident)
+
+
+def show_research_cards(report, signal, scope='report'):
+    from dashboard.report_cards import render
+    render(st,report,signal,company(report['ticker']),date_label,scope=scope)
+    with st.expander('Sources and report download'):
+        # The original generator remains the single canonical export.
+        try:
+            raw=W.compact_research(report,signal)
+            for part in raw.split('\n## Sources\n')[1:]:
+                st.markdown(part.strip())
+            display_markdown(raw,report['ticker'],report['as_of'],scope=scope)
+        except Exception as exc:
+            st.caption(f'Report export unavailable: {exc}')
 
 
 def reports_page(mode,reports,snapshot,cutoff,markets,articles):
@@ -596,9 +607,8 @@ def reports_page(mode,reports,snapshot,cutoff,markets,articles):
     except Exception as exc:
         st.info('No company data for the selected date. Select another date or update live data.');return
     match=matching_forecast(snapshot,r)
-    st.caption(date_label(r['as_of']))
     try:
-        display_markdown(W.compact_research(r,match),ticker,r['as_of'])
+        show_research_cards(r,match)
     except Exception as exc:
         st.warning(f'Research report unavailable: {exc}')
         # A real model signal is still useful even if Markdown generation fails.
@@ -609,9 +619,8 @@ def reports_page(mode,reports,snapshot,cutoff,markets,articles):
             with st.expander('News since the model cutoff'):
                 st.caption('Newly observed evidence; not used in the earlier decision.')
                 for a in later[:3]:compact_article(a)
-    with st.expander('Price chart and model details'):
+    with st.expander('Price chart'):
         series_chart(report_history(r,ticker).tail(22),ticker=ticker,height=230)
-        if match:prediction(match,snapshot)
 
 @st.cache_data(ttl=180,show_spinner=False)
 def replay_exit_review(ticker,rows,stock,policy):
