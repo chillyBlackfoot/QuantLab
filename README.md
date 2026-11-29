@@ -6,9 +6,11 @@ University Challenge — The $15-an-Hour Expert
 
 ## Live Demo
 
-**Live demo:** the public HTTPS link will be provided with the submission.
+**[Open QuantLab — Primary Demo (ngrok)](https://opponent-life-defensive.ngrok-free.dev/)**
 
-<!-- Replace with [Open the QuantLab Dashboard](https://YOUR-TUNNEL.trycloudflare.com) when the demo tunnel is running. -->
+**[Alternative Demo (Cloudflare)](https://try-hugh-metal-orientation.trycloudflare.com/)**
+
+If ngrok displays a browser warning, select **Visit Site**. If either tunnel is temporarily unavailable, try the other link. Both connect to the same demo server.
 
 The browser-based demo requires no installation and can be accessed remotely while our demo server is running.
 
