@@ -250,3 +250,10 @@ data/history/
 *.joblib
 *.db-wal
 *.db-shm
+
+data/automation*.lock
+data/automation.status.json
+data/market.latest.json
+data/automation_logs/
+data/report-backups/
+data/integration-backups/

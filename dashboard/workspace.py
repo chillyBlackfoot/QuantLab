@@ -206,3 +206,50 @@ def snapshot_signal_rows(snapshot):
 
 def signal_candidates(snapshot):
     return [r for r in snapshot.get('companies',[]) if r.get('market_status')=='evaluated' and (r.get('action')=='BUY' or r.get('if_held_action')=='SELL')]
+
+
+def compact_research(report, signal=None):
+    """One daily report, using the existing unified generator and exact-cutoff evidence.
+    Omit duplicate legacy sections; never infer a decision from missing data.
+    """
+    from intelligence_engine.report_generator import generate_company_report
+    data = dict(report)
+    data.pop('v2_forecast', None)
+    at = aware(data.get('as_of'))
+    matched = (isinstance(signal, dict) and at is not None
+               and signal.get('ticker') == data.get('ticker')
+               and aware(signal.get('as_of')) == at
+               and data.get('mode') in ('live', 'replay')
+               and signal.get('research_only') is True
+               and signal.get('market_status') == 'evaluated'
+               and signal.get('action') in ('BUY', 'HOLD', 'SELL')
+               and isinstance(signal.get('reason'), str) and bool(signal['reason'].strip()))
+    if matched:
+        data['v2_forecast'] = signal
+    raw = generate_company_report(data)
+    # All content comes from the existing validated generator. Do not concatenate
+    # a second summary or try to fill absent legacy-engine scores.
+    allowed = {'Executive Summary', 'Market Analysis', 'Sources'}
+    if data.get('research_articles') or (data.get('news') or {}).get('sources'):
+        allowed.add('News Analysis')
+    if matched and any(isinstance(g, dict) and g.get('forecasts')
+                       for g in (signal.get('signals') or {}).values()):
+        allowed.add('AI Forecast')
+    # Keep the true stored event assessment, if applicable, in the same document.
+    # It must never be substituted for the daily V2 signal.
+    original = data.get('assessment')
+    event_note = ''
+    if data.get('origin') != 'daily_research' and not matched and original in (
+            'INVESTIGATE', 'MONITOR', 'SKIP', 'HIGH_RISK', 'INSUFFICIENT_EVIDENCE'):
+        event_note = '\n\n**Gespeicherte Ereignisbewertung:** ' + original + '. Kein separates V2-Signal für diesen Ereigniszeitpunkt.'
+    sections = re.split(r'(?m)(?=^## )', raw)
+    out = [sections[0].rstrip()]
+    for part in sections[1:]:
+        heading = part.splitlines()[0][3:].strip()
+        if heading not in allowed:
+            continue
+        body = part.rstrip()
+        if heading == 'Executive Summary' and event_note:
+            body += event_note
+        out.append(body)
+    return '\n\n'.join(out).rstrip() + '\n'

@@ -5,6 +5,7 @@ analyst: its evidence IDs refer to the unmodified canonical report.
 No network, decisions, database writes, or additional dependencies.
 """
 import re
+from intelligence_engine.report_generator import REPORT_MARKER
 from math import isfinite
 
 _MARKET = '## Market Analysis'
@@ -25,7 +26,11 @@ def _fields(report):
     section = _section(report, _MARKET) or ''
     fields = {}
     for line in section.splitlines():
-        if line.startswith('- ') and ': ' in line:
+        if REPORT_MARKER in report and line.startswith('|') and line.endswith('|'):
+            cells=[x.strip() for x in line.strip('|').split('|')]
+            if len(cells)==2 and cells[0] not in ('Kennzahl','---'):
+                fields[cells[0]]=cells[1]
+        elif line.startswith('- ') and ': ' in line:
             label, value = line[2:].split(': ', 1)
             fields[label] = value
     return fields
@@ -179,6 +184,11 @@ def format_research_report(report):
     """
     if not isinstance(report, str):
         raise TypeError('Expected canonical Markdown report')
+    if REPORT_MARKER in report:
+        # The full downloadable Markdown retains the market table; the UI has an expander.
+        market = _section(report, _MARKET)
+        if market is None: return report
+        return _replace_section(report,_MARKET,'\n'.join(line for line in market.splitlines() if not line.startswith('|')))
     original = _section(report, _SUMMARY)
     market = _section(report, _MARKET)
     if original is None or market is None or '**Originale Engine-Bewertung**' in original:

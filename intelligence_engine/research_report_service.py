@@ -64,12 +64,14 @@ def read_saved_signal(ticker, *, session=None, mode='live', db_path=DB_PATH):
     return result
 
 
-def read_news_evidence(ticker, cutoff, *, db_path=DATABASE_PATH):
+def read_news_evidence(ticker, cutoff, *, db_path=DATABASE_PATH, lookback_hours=72):
     """Use only rows already observed by cutoff, without calling DB migrations.
 
     Article priorities are the stored values at observation, not recomputed.
     Python checks exact timestamps after the SQL prefilter (SQLite can round).
     """
+    if type(lookback_hours) is not int or not 1 <= lookback_hours <= 90*24:
+        raise ValueError("lookback_hours must be between 1 and 2160")
     if cutoff.utcoffset() is None:
         raise ValueError('Timezone required')
     cutoff = cutoff.astimezone(timezone.utc)
@@ -102,7 +104,7 @@ def read_news_evidence(ticker, cutoff, *, db_path=DATABASE_PATH):
                     latest_articles[key] = (rank, dict(row))
             for (observed, _), article in latest_articles.values():
                 published = _utc(article.get('published_at'))
-                if published is None or not cutoff - timedelta(hours=72) <= published <= observed:
+                if published is None or not cutoff - timedelta(hours=lookback_hours) <= published <= observed:
                     continue
                 tickers = json.loads(article.get('direct_tickers') or '[]')
                 if not isinstance(tickers, list) or ticker not in tickers:

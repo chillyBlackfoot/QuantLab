@@ -17,7 +17,7 @@ from pathlib import Path
 
 import requests
 
-from intelligence_engine.report_generator import _text
+from intelligence_engine.report_generator import _text, REPORT_MARKER, CURRENT_NEWS_START, CURRENT_NEWS_END, without_current_news
 
 MODEL = 'openai/gpt-oss-120b'
 GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions'
@@ -92,6 +92,11 @@ def evidence_from_report(report: str) -> dict:
     """Index the existing validated Markdown; do not fetch any new information."""
     if not isinstance(report, str) or not report.strip():
         raise AnalystError('Leerer Basisreport')
+    # Post-cutoff updates are intentionally excluded from the decision-time LLM.
+    if CURRENT_NEWS_START in report or CURRENT_NEWS_END in report:
+        report = without_current_news(report)
+        if CURRENT_NEWS_START in report or CURRENT_NEWS_END in report:
+            raise AnalystError('Unvollständige Markierung des aktuellen News-Updates')
     if len(report) > MAX_REPORT_CHARS:
         raise AnalystError('Basisreport überschreitet das Eingabelimit; keine stille Kürzung')
     result = {}
@@ -102,7 +107,13 @@ def evidence_from_report(report: str) -> dict:
             section = line.lstrip('#').strip()
             if line.startswith('# '):
                 result[f'E{len(result)+1:03d}'] = {'section': section, 'text': section}
-        elif line:
+        elif line and not line.startswith('<!-- quantlab:'):
+            if line.startswith('|') and line.endswith('|'):
+                cells = [x.strip() for x in line.strip('|').split('|')]
+                if len(cells) == 2 and cells[0] not in ('Kennzahl','---'):
+                    line = '- ' + cells[0] + ': ' + cells[1]
+                else:
+                    continue
             result[f'E{len(result)+1:03d}'] = {'section': section, 'text': line}
     if not result:
         raise AnalystError('Keine Evidenz im Basisreport')
@@ -169,8 +180,23 @@ def comparison_context(evidence):
     weighted, snapshot_impact = _weighted_snapshot(evidence)
     sentiment = weighted or _numeric_field(evidence, 'News Analysis', 'Sentiment (-100 bis +100)', bounds=(-100, 100))
     impact = snapshot_impact or _numeric_field(evidence, 'News Analysis', 'Economic Impact (-100 bis +100)', bounds=(-100, 100))
-    metrics = [('Gewichtetes Sentiment (72h zum Snapshot)' if weighted else 'NewsAssessment-Sentiment', sentiment),
-               ('Economic Impact (72h zum Snapshot)' if snapshot_impact else 'NewsAssessment-Economic Impact', impact)]
+    if sentiment is None:
+        for label in ('Gewichtetes 72h-Sentiment','NewsAssessment-Sentiment','Mittleres Artikelsentiment (72h)'):
+            sentiment = _numeric_field(evidence,'News Analysis',label,bounds=(-100,100))
+            if sentiment:
+                sentiment_label = label
+                break
+        else: sentiment_label = 'NewsAssessment-Sentiment'
+    else: sentiment_label = 'Gewichtetes Sentiment (72h zum Snapshot)' if weighted else 'NewsAssessment-Sentiment'
+    if impact is None:
+        for label in ('Economic Impact (72h)','NewsAssessment-Economic Impact','Mittlerer Artikel-Impact (72h)'):
+            impact = _numeric_field(evidence,'News Analysis',label,bounds=(-100,100))
+            if impact:
+                impact_label = label
+                break
+        else: impact_label = 'NewsAssessment-Economic Impact'
+    else: impact_label = 'Economic Impact (72h zum Snapshot)' if snapshot_impact else 'NewsAssessment-Economic Impact'
+    metrics = [(sentiment_label, sentiment), (impact_label, impact)]
     comparisons = []
     if market is not None:
         market_ref, market_value = market
@@ -214,14 +240,19 @@ def _comparison_markdown(context):
     return '\n'.join(lines) + '\n'
 
 
+def _analysis_sections(evidence):
+    return {**SECTIONS, 'forecast_analysis':'Einordnung der gespeicherten Modellprognosen'} if any(e['section']=='AI Forecast' for e in evidence.values()) else SECTIONS
+
+
 def response_schema(evidence: dict) -> dict:
+    sections = _analysis_sections(evidence)
     claim = {'type': 'object', 'additionalProperties': False,
              'properties': {'text': {'type': 'string'},
                             'evidence_ids': {'type': 'array', 'items': {'type': 'string', 'enum': list(evidence)}}},
              'required': ['text', 'evidence_ids']}
     return {'type': 'object', 'additionalProperties': False,
-            'properties': {name: {'type': 'array', 'items': claim} for name in SECTIONS},
-            'required': list(SECTIONS)}
+            'properties': {name: {'type': 'array', 'items': claim} for name in sections},
+            'required': list(sections)}
 
 
 def _request_groq(payload: dict) -> str:
@@ -277,7 +308,7 @@ def validate_analysis(raw: str, evidence: dict) -> dict:
         if not isinstance(raw, str) or len(raw) > 24000:
             raise ValueError('Invalid response size')
         data = json.loads(raw)
-        if not isinstance(data, dict) or set(data) != set(SECTIONS):
+        if not isinstance(data, dict) or set(data) != set(_analysis_sections(evidence)):
             raise ValueError('Unexpected sections')
         for key, claims in data.items():
             if not isinstance(claims, list) or not (int(key == 'decision_rationale') <= len(claims) <= 3):
@@ -345,11 +376,14 @@ def comparison_coverage(analysis, evidence):
 def analyze_report(report: str, *, transport=None) -> tuple[dict, dict]:
     evidence = evidence_from_report(report)
     schema = response_schema(evidence)
+    system_prompt = SYSTEM_PROMPT
+    if REPORT_MARKER in report:
+        system_prompt += '\n\nV2: Das dokumentierte Einstiegssignal ist keine Order. Bei fehlendem Signal erkläre nur die Evidenzgrenze. forecast_analysis: Interpretiere ausschließlich qualifizierte gespeicherte Schätzungen in AI Forecast (3/10/20/60 Handelstage, getrennt nach Markt, News, Kombiniert); nenne Unsicherheit. Keine eigenen Prognosen, keine kalibrierte Sicherheit. Fehlen Schätzungen, lasse diesen Abschnitt leer. Zitiere numerische Forecast-Evidenz. Nutze verständlichen Fließtext statt bloßer Zahlenwiederholung.'
     payload = {'model': MODEL, 'stream': False, 'temperature': 0.2,
                'reasoning_effort': 'low', 'max_completion_tokens': 2048,
                'response_format': {'type': 'json_schema', 'json_schema': {
                    'name': 'quantlab_research_analysis', 'strict': True, 'schema': schema}},
-               'messages': [{'role': 'system', 'content': SYSTEM_PROMPT},
+               'messages': [{'role': 'system', 'content': system_prompt},
                             {'role': 'user', 'content': json.dumps({'evidence': evidence, 'comparison_context': comparison_context(evidence)}, ensure_ascii=False, separators=(',', ':'))}]}
     request = transport or _request_groq
     raw = request(payload)
@@ -361,7 +395,7 @@ def analyze_report(report: str, *, transport=None) -> tuple[dict, dict]:
         # Do not resend untrusted model output.
         logger.warning('Erste Modellantwort nicht validierbar; einmalige Korrektur: %s', exc)
         retry_payload = {**payload, 'messages': [
-            {'role': 'system', 'content': SYSTEM_PROMPT + '\n\nKORREKTURVERSUCH: Die vorherige Antwort war ungültig. '
+            {'role': 'system', 'content': system_prompt + '\n\nKORREKTURVERSUCH: Die vorherige Antwort war ungültig. '
              + str(exc) + '. Erzeuge die vollständige JSON-Antwort neu. '
              'Prüfe alle IDs gegen die Eingabe, nutze pro Aussage eine bis fünf unterschiedliche IDs, '
              'referenziere die Originalbegründung und die verfügbaren numerischen Marktkennzahlen '
@@ -378,7 +412,9 @@ def _cached_analysis(report: str):
 
 
 def enrich_report(report: str, *, transport=None) -> str:
-    """Append optional interpretation; preserve the original report verbatim."""
+    """Enrich unified reports in-place; retain legacy CLI output contract."""
+    if REPORT_MARKER in report:
+        return _enrich_unified(report, transport=transport)
     try:
         prepared = _comparison_markdown(comparison_context(evidence_from_report(report)))
     except AnalystError:
@@ -424,6 +460,59 @@ def enrich_report(report: str, *, transport=None) -> str:
             # Repeat as escaped text, not executable Markdown.
             lines.append(f'- **{ref}** — {_text(entry["section"])}: {_text(entry["text"])}')
     return report + prepared + '\n'.join(lines) + '\n'
+
+
+_AI_MARKER = '<!-- quantlab:ai_enriched -->'
+
+
+def _insert_under_section(report, heading, content):
+    pattern = r'(?m)^## ' + re.escape(heading) + r'\s*$'
+    match = re.search(pattern, report)
+    if not match:
+        return report
+    nxt = re.search(r'(?m)^## ', report[match.end():])
+    end = match.end()+nxt.start() if nxt else len(report)
+    # Keep decision-time AI commentary above the separately dated news update.
+    if heading == 'News Analysis':
+        update_at = report.find(CURRENT_NEWS_START, match.end(), end)
+        if update_at != -1:
+            end = update_at
+    return report[:end].rstrip()+'\n\n'+content.rstrip()+'\n\n'+report[end:]
+
+
+def _enrich_unified(report, *, transport=None):
+    """Insert source-referenced interpretations into the seven existing sections.
+
+    Never overwrite the original decision, deterministic data or source list.
+    """
+    if _AI_MARKER in report:
+        return report
+    try:
+        analysis,evidence = _cached_analysis(report) if transport is None else analyze_report(report,transport=transport)
+    except AnalystError as exc:
+        logger.warning('LLM interpretation unavailable: %s',exc)
+        return _insert_under_section(report,'Final Assessment','KI-Zusatzinterpretation nicht verfügbar. Die quantitative Analyse bleibt gültig.')
+    coverage=comparison_coverage(analysis,evidence)
+    headings={'decision_rationale':'Final Assessment','market_analysis':'Market Analysis','economic_analysis':'News Analysis','market_news_relationship':'Bull & Bear Case','counterarguments':'Bull & Bear Case','next_steps':'Final Assessment','forecast_analysis':'AI Forecast'}
+    content_by_section={}; used=set()
+    for key,heading in headings.items():
+        claims=analysis.get(key,[])
+        if key=='market_news_relationship' and not coverage['joint_covered']:
+            continue
+        for claim in claims:
+            refs=claim['evidence_ids']
+            if key=='forecast_analysis' and not any(evidence[r]['section']=='AI Forecast' and re.match(r'^- (Markt|Nachrichten|Kombiniert), \d+ Handelstage:',evidence[r]['text']) for r in refs):
+                continue
+            used.update(refs)
+            sentence=_text(claim['text'])+' ('+', '.join(refs)+')'
+            content_by_section.setdefault(heading,[]).append(sentence)
+    result=report.replace(REPORT_MARKER,REPORT_MARKER+'\n'+_AI_MARKER,1)
+    for heading,paragraphs in content_by_section.items():
+        result=_insert_under_section(result,heading,'**Ergänzende KI-Einordnung**\n\n'+' '.join(paragraphs))
+    # Use a subordinate heading; the seven main sections stay intact.
+    refs=['### Referenzierte Report-Evidenz','',f'Modell: {_text(MODEL)} (Groq). Referenzen formal geprüft; keine neue Entscheidung und keine Garantie inhaltlicher Richtigkeit.','']
+    refs.extend(f'- **{r}** — {_text(evidence[r]["section"])}: {_text(evidence[r]["text"])}' for r in evidence if r in used)
+    return _insert_under_section(result,'Sources','\n'.join(refs)).rstrip()+'\n'
 
 
 def get_llm_research_report(ticker, *, session=None, mode='live', transport=None, **db_paths):
