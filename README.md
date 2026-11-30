@@ -4,7 +4,7 @@
 
 University Challenge — The $15-an-Hour Expert
 
-## Live Demo
+## Live Demo - if needed, please contact!
 
 **[Open QuantLab — Primary Demo (ngrok)](https://opponent-life-defensive.ngrok-free.dev/)**
 
